@@ -34,6 +34,19 @@ type OverrideRow = {
   ends_at: string;
 };
 
+const REMINDER_KIND = "trial_expiry_reminder";
+
+/**
+ * The log kind of one reminder. The log's general unique index allows one row per
+ * kind, trial and recipient. Both reminders used the same kind, so the row of the
+ * second one (3 days before) was refused as a duplicate and that mail was never
+ * sent. The first reminder keeps the plain kind, so a trial that already got it is
+ * not mailed twice.
+ */
+function reminderKind(daysBefore: number): string {
+  return daysBefore === 7 ? REMINDER_KIND : `${REMINDER_KIND}_${daysBefore}d`;
+}
+
 type GarageRow = { id: string; owner_user_id: string | null; garage_name: string | null; contact_email: string | null };
 type PlanRow = { id: string; code: string | null; name: string | null };
 type ProfileRow = { id: string; email: string | null; full_name: string | null };
@@ -222,7 +235,7 @@ serve(async (req) => {
       }
 
       const { error: logError } = await supabase.from("email_notification_log").insert({
-        kind: "trial_expiry_reminder",
+        kind: reminderKind(daysBefore),
         entity_id: o.id,
         recipient_user_id: ownerUserId,
         recipient_email: email,

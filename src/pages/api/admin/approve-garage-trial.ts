@@ -108,7 +108,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     const { data: plan, error: planError } = await supabaseAdmin
       .from("dealer_plans")
-      .select("id, code, active")
+      .select("id, code, active, listing_limit")
       .eq("code", planCode)
       .eq("active", true)
       .maybeSingle();
@@ -131,6 +131,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       .single();
 
     if (overrideError) return res.status(500).json({ ok: false, error: "Failed to create admin override" });
+
+    // The publish limit and the billing tab read the garage row, so the trial's plan
+    // goes there too. Without it the garage was entitled but kept its old listing
+    // limit and saw "Kein Plan". Not fatal: the entitlement job writes the same
+    // values on its next run.
+    const { error: garagePlanError } = await supabaseAdmin
+      .from("garages")
+      .update({
+        plan: plan.code,
+        ...(typeof plan.listing_limit === "number" ? { listing_limit: plan.listing_limit } : {}),
+      })
+      .eq("id", dealerId);
+    if (garagePlanError) console.error("approve-garage-trial: failed to set the plan on the garage row", garagePlanError);
 
     return res.status(200).json({ ok: true, override: overrideRow });
   } catch (e: unknown) {
