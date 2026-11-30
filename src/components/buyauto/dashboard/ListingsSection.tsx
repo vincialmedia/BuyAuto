@@ -38,6 +38,7 @@ import { getMyGarage, type Garage } from "@/services/garageService";
 import { buildListingHref } from "@/lib/buyauto/listingUrl";
 import { kaufartOf, type KaufartSource } from "@/lib/buyauto/kaufart";
 import { showContractEndedBadge } from "@/lib/buyauto/contractEndDate";
+import { reactivateListingErrorMessage } from "@/lib/buyauto/listingActionErrors";
 
 function getDealTypeLabel(listing: ListingDetail): string {
   // Same Kaufart rule as the public site (lib/buyauto/kaufart): the seller sees
@@ -411,7 +412,7 @@ export default function ListingsSection({ view }: ListingsSectionProps) {
       setListingToUnpause(null);
     } catch (error) {
       console.error("Error unpausing listing:", error);
-      alert("Fehler beim Reaktivieren des Inserats.");
+      alert(reactivateListingErrorMessage(error));
     } finally {
       setActionLoading(null);
     }
@@ -474,7 +475,7 @@ export default function ListingsSection({ view }: ListingsSectionProps) {
       await Promise.all([loadUserListings(), loadTombstones()]);
     } catch (error) {
       console.error("Error marking listing available:", error);
-      alert("Fehler beim Reaktivieren des Inserats.");
+      alert(reactivateListingErrorMessage(error));
     } finally {
       setActionLoading(null);
     }
