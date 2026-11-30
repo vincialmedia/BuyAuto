@@ -9,7 +9,7 @@ import AuthProvider from "@/contexts/AuthContext";
 import "@/styles/globals.css";
 import Head from "next/head";
 import { useRouter } from "next/router";
-import { ORGANIZATION_JSON_LD, ORGANIZATION_REF } from "@/lib/buyauto/entities";
+import { ORGANIZATION_JSON_LD, ORGANIZATION_REF, absoluteSiteUrl } from "@/lib/buyauto/entities";
 
 // Both toast systems stay mounted (11 files — the whole create-listing wizard
 // among them — fire through @/hooks/use-toast and the rest through sonner),
@@ -66,21 +66,13 @@ const websiteSchema = {
 export default function App({ Component, pageProps }: AppProps) {
   const router = useRouter();
 
-  const isListingDetailPage = router.pathname === "/fahrzeug/[id]";
+  // These two pages set their own share image (the car photo, the garage's header
+  // photo). The default below is rendered after the page and would replace it.
+  const hasOwnShareImage = router.pathname === "/fahrzeug/[id]" || router.pathname === "/[dealerSlug]";
 
-  // Never let og:image point at a Vercel preview domain (buyauto-*.vercel.app): if
-  // NEXT_PUBLIC_SITE_URL is unset OR misconfigured to a preview host, fall back to the
-  // canonical production host. A cross-host og:image breaks social unfurls and muddies
-  // the canonical-host signal.
-  const rawBase = (process.env.NEXT_PUBLIC_SITE_URL || "").trim();
-  const base =
-    !rawBase || rawBase.includes("vercel.app")
-      ? process.env.NODE_ENV === "production"
-        ? "https://www.buyauto.ch"
-        : "http://localhost:3000"
-      : rawBase;
-
-  const absoluteOgImage = `${base.replace(/\/$/, "")}/share-logo.jpg`;
+  // Always the production host: a cross-host og:image breaks social unfurls and
+  // muddies the canonical-host signal.
+  const absoluteOgImage = absoluteSiteUrl("/share-logo.jpg");
 
   return (
     // overflow-x-CLIP, never overflow-x-hidden: `hidden` would make this box a
@@ -130,7 +122,7 @@ export default function App({ Component, pageProps }: AppProps) {
           </Head>
           <Component {...pageProps} />
 
-          {!isListingDetailPage ? (
+          {!hasOwnShareImage ? (
             <Head>
               <meta key="og:image" property="og:image" content={absoluteOgImage} />
               <meta key="tw:card" name="twitter:card" content="summary_large_image" />

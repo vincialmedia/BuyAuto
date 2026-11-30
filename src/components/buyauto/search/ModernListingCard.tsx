@@ -14,9 +14,15 @@ interface ModernListingCardProps {
   listing: Listing;
   onDetailsClick?: (listingId: string) => void;
   priority?: boolean;
+  /**
+   * Open the car in a new tab. For the inventory embed on a garage's own website:
+   * inside the iframe the detail page would load with BuyAuto's header, footer and
+   * cookie banner in a frame sized for the list.
+   */
+  openInNewTab?: boolean;
 }
 
-export function ModernListingCard({ listing, onDetailsClick, priority = false }: ModernListingCardProps) {
+export function ModernListingCard({ listing, onDetailsClick, priority = false, openInNewTab = false }: ModernListingCardProps) {
   // Real, server-rendered href to the vehicle detail page. Crucial for SEO: Googlebot
   // follows <a href>, not onClick handlers — without this the entire detail-page layer
   // is orphaned from the crawl graph.
@@ -30,6 +36,9 @@ export function ModernListingCard({ listing, onDetailsClick, priority = false }:
         onDetailsClick(listing.id);
       }
     : undefined;
+
+  // rel="noopener" only: the garage's site stays the referrer of the visit.
+  const linkTarget = openInNewTab ? { target: "_blank", rel: "noopener" } : {};
 
   // The one Kaufart rule (lib/buyauto/kaufart): every listing transform stamps
   // `kaufart` and the effective rate / months / Kaution, so the card only renders.
@@ -185,6 +194,7 @@ export function ModernListingCard({ listing, onDetailsClick, priority = false }:
           <Link
             href={href}
             onClick={handleAnchorClick}
+            {...linkTarget}
             className="before:absolute before:inset-0 before:z-[1] before:content-['']"
           >
             {listing.title?.trim() || `${listing.brand} ${listing.model}`}
@@ -275,7 +285,7 @@ export function ModernListingCard({ listing, onDetailsClick, priority = false }:
             variant="ghost"
             className="relative z-[2] flex-shrink-0 bg-transparent hover:bg-red-50 border border-neutral-200 text-neutral-700 hover:border-red-500 hover:text-red-600 text-sm font-semibold h-9 sm:h-10 px-4 sm:px-5 group-hover:border-red-500 group-hover:text-red-600 group-hover:bg-red-50 transition-all duration-200 active:scale-95"
           >
-            <Link href={href} onClick={handleAnchorClick} aria-label={`Details zu ${listing.brand} ${listing.model}`}>
+            <Link href={href} onClick={handleAnchorClick} {...linkTarget} aria-label={`Details zu ${listing.brand} ${listing.model}`}>
               Details
             </Link>
           </Button>

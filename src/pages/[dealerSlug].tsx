@@ -10,6 +10,7 @@ import { DealerAboutAndMap } from "@/components/buyauto/dealer/DealerAboutAndMap
 import { DealerTeamAndHours } from "@/components/buyauto/dealer/DealerTeamAndHours";
 import { StructuredData } from "@/components/buyauto/StructuredData";
 import { isIndexableGarage, isRejectedOnlyByTestSlugPart } from "@/lib/buyauto/garageIndexing";
+import { absoluteSiteUrl } from "@/lib/buyauto/entities";
 
 // Slugs already logged by this server instance (see the test-slug warning below).
 const loggedTestSlugs = new Set<string>();
@@ -53,11 +54,8 @@ export const getServerSideProps: GetServerSideProps<PageProps> = async (ctx) => 
       return { notFound: true };
     }
 
-    const base =
-      (process.env.NEXT_PUBLIC_SITE_URL || "").trim() ||
-      (process.env.NODE_ENV === "production" ? "https://www.buyauto.ch" : "http://localhost:3000");
-
-    const absoluteUrl = `${base.replace(/\/$/, "")}/${garage.slug}`;
+    // Canonical and og:url: always the production host (see absoluteSiteUrl).
+    const absoluteUrl = absoluteSiteUrl(`/${garage.slug}`);
     const logoUrl = garage.logo_url ?? null;
     // Count and card prices in the server HTML; a failed query lands in the 503 below.
     const initialResults = JSON.parse(
@@ -117,7 +115,9 @@ export default function DealerMicrositePage(props: PageProps) {
 
   const title = `${garage.garage_name} – Fahrzeuge & Angebote | BuyAuto`;
   const description = getSafeDescription(garage.description);
-  const image = garage.header_image_url || logoUrl || "/buyauto-logo.png";
+  // Share image: the garage's header photo, else BuyAuto's share image. The logo is a
+  // small square and stays out of the large preview card (it is in the JSON-LD).
+  const image = garage.header_image_url || "/share-logo.jpg";
 
   const openingHours = garage.opening_hours;
   const teamMembers = garage.team_members;

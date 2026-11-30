@@ -1,9 +1,11 @@
 import type { GetServerSideProps } from "next";
 import Head from "next/head";
+import { useEffect, useState } from "react";
 import { SEO } from "@/components/SEO";
+import { absoluteSiteUrl } from "@/lib/buyauto/entities";
 import { supabase } from "@/integrations/supabase/client";
 import { getPublicGarageBySlug } from "@/services/garageService";
-import { PublicDealerInventory } from "@/components/buyauto/dealer/PublicDealerInventory";
+import { EMBED_ROOT_ID, PublicDealerInventory } from "@/components/buyauto/dealer/PublicDealerInventory";
 import { EmbedLockedNotice } from "@/components/buyauto/dealer/EmbedLockedNotice";
 
 type PublicGarage = NonNullable<Awaited<ReturnType<typeof getPublicGarageBySlug>>>;
@@ -71,13 +73,9 @@ export const getServerSideProps: GetServerSideProps<PageProps> = async (ctx) => 
       return { props: { status: "locked", garageName: garage.garage_name ?? null } };
     }
 
-    const base =
-      (process.env.NEXT_PUBLIC_SITE_URL || "").trim() ||
-      (process.env.NODE_ENV === "production" ? "https://www.buyauto.ch" : "http://localhost:3000");
-
-    const cleanedBase = base.replace(/\/$/, "");
     const embedId = parseString(ctx.query.embedId) ?? "buyauto-dealer-inventory";
-    const absoluteUrl = `${cleanedBase}/embed/garage/${garage.slug}?embedId=${encodeURIComponent(embedId)}`;
+    // The iframe src shown in the embed code below: always the production host.
+    const absoluteUrl = absoluteSiteUrl(`/embed/garage/${garage.slug}?embedId=${encodeURIComponent(embedId)}`);
 
     const initialQuery: Record<string, string | number | boolean> = {};
     const saleType = parseString(ctx.query.saleType);
@@ -109,6 +107,20 @@ export const getServerSideProps: GetServerSideProps<PageProps> = async (ctx) => 
 };
 
 export default function DealerInventoryEmbedPage(props: PageProps) {
+  // The embed code is a help for the garage that opens this URL directly. Inside an
+  // iframe on the garage's website its visitors must not see it, so it stays out of
+  // the server HTML and appears only once the page knows it is the top window.
+  const [isTopWindow, setIsTopWindow] = useState(false);
+  useEffect(() => {
+    let top = false;
+    try {
+      top = window.self === window.top;
+    } catch {
+      top = false;
+    }
+    setIsTopWindow(top);
+  }, []);
+
   if (props.status === "locked") {
     return <EmbedLockedNotice garageName={props.garageName} />;
   }
@@ -129,9 +141,10 @@ export default function DealerInventoryEmbedPage(props: PageProps) {
         <meta name="robots" content="noindex, nofollow" />
       </Head>
 
-      <SEO title={`${props.garage.garage_name} – Fahrzeuge | BuyAuto`} description="Fahrzeuge auf BuyAuto" url={props.absoluteUrl} />
+      <SEO title={`${props.garage.garage_name} – Fahrzeuge | BuyAuto`} description="Fahrzeuge auf BuyAuto" url="" />
 
-      <main className="min-h-screen bg-white">
+      {/* No min-h-screen: the wrapper's height is posted to the host iframe. */}
+      <main id={EMBED_ROOT_ID} className="bg-white">
         <div className="mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
           <PublicDealerInventory
             garageId={props.garage.id}
@@ -141,6 +154,7 @@ export default function DealerInventoryEmbedPage(props: PageProps) {
           />
         </div>
 
+        {isTopWindow ? (
         <div className="px-3 pb-6">
           <div className="mx-auto max-w-6xl">
             <details className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-700">
@@ -189,6 +203,7 @@ export default function DealerInventoryEmbedPage(props: PageProps) {
             </details>
           </div>
         </div>
+        ) : null}
       </main>
     </>
   );

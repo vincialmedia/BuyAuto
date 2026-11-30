@@ -15,6 +15,8 @@ import {
   ORGANIZATION_ID,
   ORGANIZATION_JSON_LD,
   ORGANIZATION_REF,
+  SITE_URL,
+  absoluteSiteUrl,
 } from "../src/lib/buyauto/entities";
 import { FOUNDER_TAKEOVER } from "../src/lib/buyauto/facts";
 
@@ -38,5 +40,29 @@ assert.ok(impressum.includes(`>${ORGANIZATION_ADDRESS.postalCode} ${ORGANIZATION
 assert.ok(impressum.includes(">Schweiz<") && ORGANIZATION_ADDRESS.addressCountry === "CH", "country");
 assert.ok(impressum.includes(`mailto:${ORGANIZATION_EMAIL}`), "e-mail as on the Impressum");
 assert.ok(impressum.includes(`>${FOUNDER_NAME}<`), "operator name");
+
+// Absolute URLs for canonicals, og:url and JSON-LD come from the constant, never from
+// the environment: a site-URL variable holding a Vercel host must not reach them.
+process.env.NEXT_PUBLIC_SITE_URL = "https://example-preview.vercel.app";
+assert.equal(SITE_URL, "https://www.buyauto.ch");
+assert.equal(absoluteSiteUrl("/garage-xy"), "https://www.buyauto.ch/garage-xy");
+assert.equal(absoluteSiteUrl("share-logo.jpg"), "https://www.buyauto.ch/share-logo.jpg", "a missing slash is added");
+assert.equal(absoluteSiteUrl("https://cdn.example.org/a.webp"), "https://cdn.example.org/a.webp", "absolute URLs pass through");
+assert.equal(absoluteSiteUrl("/embed/garage/xy?embedId=a%20b"), "https://www.buyauto.ch/embed/garage/xy?embedId=a%20b", "query kept");
+
+// No page or component builds a public URL from that variable any more.
+const srcDir = path.join(__dirname, "..", "src");
+const offenders: string[] = [];
+const walk = (dir: string) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full);
+    else if (/\.(ts|tsx)$/.test(entry.name) && fs.readFileSync(full, "utf8").includes("NEXT_PUBLIC_SITE_URL")) {
+      offenders.push(path.relative(srcDir, full));
+    }
+  }
+};
+walk(srcDir);
+assert.deepEqual(offenders, [], "src must not read NEXT_PUBLIC_SITE_URL; use SITE_URL or absoluteSiteUrl");
 
 console.log("test-entities: all assertions passed");
