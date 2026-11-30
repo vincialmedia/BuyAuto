@@ -41,12 +41,20 @@ function parseInitialSaleType(value: string | undefined): Partial<SearchQuery> {
   return {};
 }
 
+/** The embed page's content wrapper. Its height is what the host iframe needs. */
+export const EMBED_ROOT_ID = "buyauto-embed-root";
+
 function postHeightToParent(embedId?: string) {
   if (typeof window === "undefined") return;
   if (window.top === window.self) return;
 
-  const height = document.documentElement?.scrollHeight ?? document.body?.scrollHeight;
-  if (typeof height !== "number" || !Number.isFinite(height)) return;
+  // The document is at least as tall as the iframe itself, so its scrollHeight can
+  // grow but never shrink again. The content wrapper gives the real height.
+  const root = document.getElementById(EMBED_ROOT_ID);
+  const height = root
+    ? Math.ceil(root.getBoundingClientRect().height)
+    : (document.documentElement?.scrollHeight ?? document.body?.scrollHeight);
+  if (typeof height !== "number" || !Number.isFinite(height) || height <= 0) return;
 
   window.parent.postMessage({ type: "BUY_AUTO_IFRAME_HEIGHT", height }, "*");
 
@@ -117,7 +125,14 @@ export function PublicDealerInventory({ garageId, className, initialQuery, embed
     postHeightToParent(embedId);
     const onResize = () => postHeightToParent(embedId);
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    // Results, filters and images change the height without a window resize.
+    const root = typeof ResizeObserver !== "undefined" ? document.getElementById(EMBED_ROOT_ID) : null;
+    const observer = root ? new ResizeObserver(onResize) : null;
+    if (root && observer) observer.observe(root);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
+    };
   }, [embedId]);
 
   const total = results?.total ?? 0;
@@ -357,7 +372,7 @@ export function PublicDealerInventory({ garageId, className, initialQuery, embed
           <>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {results.items.map((listing) => (
-                <ModernListingCard key={listing.id} listing={listing} />
+                <ModernListingCard key={listing.id} listing={listing} openInNewTab={Boolean(embedId)} />
               ))}
             </div>
 

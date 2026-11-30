@@ -83,7 +83,7 @@ export default function EintauschwertRechnerEmbed(props: PageProps) {
   }, []);
 
   if (props.status === "locked") {
-    return <EmbedLockedNotice garageName={props.garageName} />;
+    return <EmbedLockedNotice garageName={props.garageName} kind="calculator" />;
   }
 
   if (props.status === "missing_garage") {

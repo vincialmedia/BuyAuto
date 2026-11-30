@@ -5,7 +5,7 @@ import { SEO } from "@/components/SEO";
 import { absoluteSiteUrl } from "@/lib/buyauto/entities";
 import { supabase } from "@/integrations/supabase/client";
 import { getPublicGarageBySlug } from "@/services/garageService";
-import { PublicDealerInventory } from "@/components/buyauto/dealer/PublicDealerInventory";
+import { EMBED_ROOT_ID, PublicDealerInventory } from "@/components/buyauto/dealer/PublicDealerInventory";
 import { EmbedLockedNotice } from "@/components/buyauto/dealer/EmbedLockedNotice";
 
 type PublicGarage = NonNullable<Awaited<ReturnType<typeof getPublicGarageBySlug>>>;
@@ -143,7 +143,8 @@ export default function DealerInventoryEmbedPage(props: PageProps) {
 
       <SEO title={`${props.garage.garage_name} – Fahrzeuge | BuyAuto`} description="Fahrzeuge auf BuyAuto" url="" />
 
-      <main className="min-h-screen bg-white">
+      {/* No min-h-screen: the wrapper's height is posted to the host iframe. */}
+      <main id={EMBED_ROOT_ID} className="bg-white">
         <div className="mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
           <PublicDealerInventory
             garageId={props.garage.id}
