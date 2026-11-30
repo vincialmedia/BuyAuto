@@ -21,6 +21,17 @@
 
 export const SITE_URL = "https://www.buyauto.ch";
 
+/**
+ * Absolute production URL for a site path; an absolute URL is returned unchanged.
+ * Canonicals, og:url and JSON-LD use this and never an environment variable: a
+ * deployment whose site-URL variable held a Vercel host put that host into the
+ * canonical of the garage pages, which asks Google to index the wrong address.
+ */
+export function absoluteSiteUrl(pathOrUrl: string): string {
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  return `${SITE_URL}${pathOrUrl.startsWith("/") ? "" : "/"}${pathOrUrl}`;
+}
+
 export const ORGANIZATION_ID = `${SITE_URL}/#organization`;
 export const FOUNDER_PERSON_ID = `${SITE_URL}/#vincent-haenggi`;
 

@@ -1,5 +1,6 @@
 import Head from "next/head";
 import type { ReactNode } from "react";
+import { absoluteSiteUrl } from "@/lib/buyauto/entities";
 
 export interface SEOProps {
   /** Required: every page needs its own title, description and canonical. */
@@ -18,20 +19,13 @@ const FALLBACK_DESCRIPTION =
 
 function getAbsoluteUrl(pathOrUrl: string | undefined): string | undefined {
   if (!pathOrUrl) return undefined;
-  if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) return pathOrUrl;
-
-  const base = process.env.NEXT_PUBLIC_SITE_URL;
-  if (!base) return pathOrUrl;
-
-  const cleanBase = base.replace(/\/$/, "");
-  const cleanPath = pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`;
-  return `${cleanBase}${cleanPath}`;
+  return absoluteSiteUrl(pathOrUrl);
 }
 
 type ResolvedMeta = { title: string; description: string; url: string | undefined; image: string };
 
 function buildMeta({ title, description, image, url }: SEOProps): ResolvedMeta {
-  const fallbackImage = getAbsoluteUrl("/buyauto-logo.jpg") ?? "/buyauto-logo.jpg";
+  const fallbackImage = absoluteSiteUrl("/share-logo.jpg");
 
   return {
     title: title.trim() || FALLBACK_TITLE,

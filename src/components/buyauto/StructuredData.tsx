@@ -1,4 +1,5 @@
 import Head from "next/head";
+import { SITE_URL } from "@/lib/buyauto/entities";
 
 /**
  * AutoDealer JSON-LD for a garage microsite (/[dealerSlug]).
@@ -23,12 +24,6 @@ interface StructuredDataProps {
   };
 }
 
-function getBaseUrl(): string {
-  const env = (process.env.NEXT_PUBLIC_SITE_URL || "").trim();
-  if (env) return env.replace(/\/$/, "");
-  return process.env.NODE_ENV === "production" ? "https://www.buyauto.ch" : "http://localhost:3000";
-}
-
 function normalizeOpeningHours(value: unknown): Record<string, { from?: string | null; to?: string | null; closed?: boolean | null }> | null {
   if (!value || typeof value !== "object") return null;
   return value as Record<string, { from?: string | null; to?: string | null; closed?: boolean | null }>;
@@ -45,7 +40,7 @@ const DAY_OF_WEEK: Record<string, string> = {
 };
 
 export function StructuredData({ dealerData }: StructuredDataProps) {
-  const baseUrl = getBaseUrl();
+  const baseUrl = SITE_URL;
   const url = `${baseUrl}/${dealerData.slug}`;
   const hours = normalizeOpeningHours(dealerData.openingHours);
 
