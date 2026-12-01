@@ -131,6 +131,9 @@ const expired = new URL(expiredLinkLoginPath("/dashboard/messages/1f2e?x=1"), WW
 assert.equal(expired.pathname, "/auth");
 assert.equal(expired.searchParams.get("notice"), "link-expired");
 assert.equal(safeInternalPath(expired.searchParams.get("redirect")), "/dashboard/messages/1f2e?x=1");
+const expiredReset = new URL(expiredLinkLoginPath("/dashboard", "reset-link-expired"), WWW);
+assert.equal(expiredReset.searchParams.get("notice"), "reset-link-expired");
+assert.equal(safeInternalPath(expiredReset.searchParams.get("redirect")), "/dashboard");
 
 // safeInternalPath keeps its behaviour from pages/auth.tsx.
 assert.equal(safeInternalPath("/dashboard"), "/dashboard");

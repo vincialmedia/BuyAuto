@@ -5,8 +5,10 @@
  */
 import assert from "node:assert/strict";
 import {
+  LOGIN_LINK_BATCH_BUDGET_MS,
   LOGIN_LINK_TIMEOUT_MS,
   buildLoginLink,
+  createLoginLinkBatch,
   plainLink,
   type LoginLinkAdminClient,
 } from "../supabase/functions/_shared/loginLink";
@@ -138,6 +140,40 @@ async function main() {
     const { admin, calls } = fakeAdmin();
     assert.equal(await build(admin, { userId: "" }), `${SITE}${PATH}`);
     assert.equal(calls.generateLink.length, 0);
+  }
+
+  // A batch (the draft reminder run): after one time-out the rest gets plain links at once.
+  {
+    const { admin, calls } = fakeAdmin({ delayMs: 400 });
+    const linkFor = createLoginLinkBatch({ admin, siteUrl: SITE, timeoutMs: 50 });
+    const params = { userId: USER.id, recipientEmail: USER.email, path: PATH };
+    assert.equal(await linkFor(params), `${SITE}${PATH}`);
+    const started = Date.now();
+    assert.equal(await linkFor(params), `${SITE}${PATH}`);
+    assert.equal(await linkFor(params), `${SITE}${PATH}`);
+    assert.ok(Date.now() - started < 30, "no more waiting after the time-out");
+    assert.equal(calls.generateLink.length, 1);
+  }
+  // …and once the time spent waiting adds up to the budget.
+  {
+    const { admin, calls } = fakeAdmin({ delayMs: 20 });
+    const linkFor = createLoginLinkBatch({ admin, siteUrl: SITE, timeoutMs: 1000, budgetMs: 50 });
+    const params = { userId: USER.id, recipientEmail: USER.email, path: PATH };
+    const links = [];
+    for (let i = 0; i < 6; i++) links.push(await linkFor(params));
+    assert.ok(links[0].includes("/auth/confirm?token_hash="), "first links are login links");
+    assert.equal(links[5], `${SITE}${PATH}`);
+    assert.ok(calls.generateLink.length < 6 && calls.generateLink.length >= 2, `minted ${calls.generateLink.length}`);
+  }
+  // A healthy run keeps minting.
+  {
+    const { admin, calls } = fakeAdmin();
+    const linkFor = createLoginLinkBatch({ admin, siteUrl: SITE });
+    for (let i = 0; i < 5; i++) {
+      assert.ok((await linkFor({ userId: USER.id, recipientEmail: USER.email, path: PATH })).includes("token_hash="));
+    }
+    assert.equal(calls.generateLink.length, 5);
+    assert.equal(LOGIN_LINK_BATCH_BUDGET_MS, 20_000);
   }
 
   // Unsafe paths never leave the site.

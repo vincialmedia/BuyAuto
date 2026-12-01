@@ -98,7 +98,7 @@ export default function ProgressBar() {
               key={step.id}
               type="button"
               disabled={!canJump}
-              onClick={canJump ? () => jumpToStep(step.id) : undefined}
+              onClick={canJump ? () => void jumpToStep(step.id) : undefined}
               className={[
                 "flex flex-1 flex-col items-center gap-1.5 min-w-0",
                 canJump ? "cursor-pointer group" : "cursor-default",

@@ -159,10 +159,14 @@ export function fallbackAuthNext(hasGuestDraft: boolean): string {
 /** The «Neues Passwort» view on /auth. */
 export const RECOVERY_PATH = "/auth?type=recovery";
 
-/** ?notice= value that makes /auth explain why the email link didn't sign the person in. */
+/** ?notice= values that make /auth explain why the email link didn't sign the person in. */
 export const EXPIRED_LINK_NOTICE = "link-expired";
+export const EXPIRED_RESET_LINK_NOTICE = "reset-link-expired";
 
 /** /auth with a note that the email link expired or was used; continues to `next` after login. */
-export function expiredLinkLoginPath(next: string): string {
-  return `/auth?redirect=${encodeURIComponent(next)}&notice=${EXPIRED_LINK_NOTICE}`;
+export function expiredLinkLoginPath(
+  next: string,
+  notice: typeof EXPIRED_LINK_NOTICE | typeof EXPIRED_RESET_LINK_NOTICE = EXPIRED_LINK_NOTICE
+): string {
+  return `/auth?redirect=${encodeURIComponent(next)}&notice=${notice}`;
 }

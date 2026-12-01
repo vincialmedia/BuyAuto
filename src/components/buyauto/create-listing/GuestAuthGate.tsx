@@ -78,7 +78,12 @@ export default function GuestAuthGate() {
         forgetPassword();
         return;
       }
-      if (now - lastAttemptAt < RETRY_MIN_INTERVAL_MS) return;
+      if (now - lastAttemptAt < RETRY_MIN_INTERVAL_MS) {
+        // Too soon (a focus event, or a timer that fired a few ms early by
+        // the wall clock): keep the timer armed for the next allowed attempt.
+        schedule();
+        return;
+      }
       inFlight = true;
       lastAttemptAt = now;
       try {

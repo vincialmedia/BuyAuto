@@ -25,7 +25,13 @@ import { GARAGE_MAX_PHOTOS } from "@/lib/buyauto/garagePlans";
 import { currentYearMax, isDrivetrainType, isGearboxType, YEAR_MIN } from "@/lib/buyauto/listingContract";
 import { getEntryPage, toDealType, trackOncePerSession, track, type DealType as AnalyticsDealType } from "@/lib/analytics";
 import { GUEST_LISTING_DRAFT_KEY } from "@/lib/buyauto/guestListingDraft";
-import { computeResumeStep, createEmptyListingData, hasAnyUserInput, resumeStepForRestore } from "./wizardResume";
+import {
+  computeResumeStep,
+  createEmptyListingData,
+  hasAnyUserInput,
+  hasUnsavedStepInput,
+  resumeStepForRestore,
+} from "./wizardResume";
 
 const StepLoading = () => (
   <div className="flex items-center justify-center py-12">
@@ -74,7 +80,7 @@ interface WizardContextType {
   /** The furthest step the progress bar may jump to: reached before, every step before it complete. */
   furthestStep: number;
   /** Progress bar jump: back to any earlier step, forward up to furthestStep. */
-  jumpToStep: (step: number) => void;
+  jumpToStep: (step: number) => void | Promise<void>;
 }
 
 const WizardContext = createContext<WizardContextType | undefined>(undefined);
@@ -554,19 +560,27 @@ export default function ListingWizard() {
   // reached, as long as every step before it still passes its check.
   const furthestStep = useMemo(() => computeResumeStep(data, { isGarage }), [data, isGarage]);
 
-  // Set by any input in the open step; a forward jump would drop it, because
-  // a step keeps its input in its own form until «Weiter».
+  // Set by any input in the open step. A step keeps its input in its own form
+  // until «Weiter», so a forward jump would drop it.
   const stepEditedRef = useRef(false);
 
   const jumpToStep = useCallback(
-    (step: number) => {
+    async (step: number) => {
       if (step === currentStep) return;
       if (step < currentStep) {
         setCurrentStep(step);
         return;
       }
       if (step > furthestStep) return;
-      if (stepEditedRef.current) {
+      // Typed input, or values on screen that differ from the saved data
+      // (plan cards and switches fire no input event).
+      let live: Partial<ListingData> = {};
+      try {
+        live = (await Promise.resolve(draftSnapshotterRef.current?.() ?? {})) ?? {};
+      } catch {
+        live = {};
+      }
+      if (stepEditedRef.current || hasUnsavedStepInput(live, data)) {
         toast({
           title: "Erst speichern",
           description: "Mit «Weiter» übernimmst du deine Änderungen in diesem Schritt.",
@@ -575,7 +589,7 @@ export default function ListingWizard() {
       }
       setCurrentStep(step);
     },
-    [currentStep, furthestStep, toast]
+    [currentStep, data, furthestStep, toast]
   );
 
   const contextValue: WizardContextType = useMemo(
@@ -617,16 +631,23 @@ export default function ListingWizard() {
   );
 
   // The furthest step reached, kept with the draft (guest localStorage and
-  // listing_drafts.data) so a restored draft reopens there. Not while a draft
-  // is still loading: its own value comes with it.
+  // listing_drafts.data) so a restored draft reopens there. Only ever raised:
+  // a re-loaded copy of the draft (the loader re-runs on sign-in and tab
+  // focus) can hold an older, lower value. Not while a draft is still loading:
+  // its own value comes with it.
+  const furthestReachedRef = useRef(0);
+  const storedFurthestStep = typeof data.furthest_step === "number" ? data.furthest_step : 0;
   useEffect(() => {
     if (isLoadingFromQuery) return;
-    setData((prev) =>
-      typeof prev.furthest_step === "number" && prev.furthest_step >= currentStep
-        ? prev
-        : { ...prev, furthest_step: currentStep }
-    );
-  }, [currentStep, isLoadingFromQuery]);
+    const furthest = Math.max(furthestReachedRef.current, storedFurthestStep, currentStep);
+    furthestReachedRef.current = furthest;
+    if (storedFurthestStep !== furthest) {
+      setData((prev) => ({
+        ...prev,
+        furthest_step: Math.max(furthest, typeof prev.furthest_step === "number" ? prev.furthest_step : 0),
+      }));
+    }
+  }, [currentStep, isLoadingFromQuery, storedFurthestStep]);
 
   // A new step starts without unsaved input; the photo note ends after Step 4.
   useEffect(() => {
@@ -917,6 +938,10 @@ export default function ListingWizard() {
           description: "Bitte versuche es erneut.",
           variant: "destructive",
         });
+      } finally {
+        // The step only moves on the first load of this visit, restored or
+        // not: later runs (sign-in, ?draft=, tab focus) merge data only.
+        resumeAppliedRef.current = true;
       }
     };
 

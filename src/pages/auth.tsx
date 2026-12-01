@@ -4,7 +4,7 @@ import AuthLayout from "@/components/buyauto/auth/AuthLayout";
 import AuthForm from "@/components/buyauto/auth/AuthForm";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { EXPIRED_LINK_NOTICE, safeInternalPath } from "@/lib/buyauto/authRedirect";
+import { EXPIRED_LINK_NOTICE, EXPIRED_RESET_LINK_NOTICE, safeInternalPath } from "@/lib/buyauto/authRedirect";
 
 export default function AuthPage() {
   const router = useRouter();
@@ -113,7 +113,9 @@ export default function AuthPage() {
   const notice =
     noticeParam === EXPIRED_LINK_NOTICE
       ? "Der Link ist abgelaufen oder wurde schon benutzt. Melde dich an, wir bringen dich danach direkt weiter."
-      : undefined;
+      : noticeParam === EXPIRED_RESET_LINK_NOTICE
+        ? "Der Link zum Zurücksetzen ist abgelaufen oder wurde schon benutzt. Unter «Passwort vergessen?» kannst du einen neuen anfordern."
+        : undefined;
 
   return (
     <AuthLayout>

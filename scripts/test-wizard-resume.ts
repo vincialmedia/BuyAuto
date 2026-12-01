@@ -7,6 +7,7 @@ import {
   computeResumeStep,
   createEmptyListingData,
   hasAnyUserInput,
+  hasUnsavedStepInput,
   isWizardStepComplete,
   resumeStepForRestore,
   storedFurthestStep,
@@ -168,5 +169,33 @@ assert.equal(resume({ ...createEmptyListingData(), furthest_step: 3 }), 1);
 assert.equal(hasAnyUserInput(createEmptyListingData()), false);
 assert.equal(hasAnyUserInput({ ...createEmptyListingData(), furthest_step: 4 }), false);
 assert.equal(hasAnyUserInput(complete as ListingData), true);
+
+// Progress-bar forward jumps: input on screen that isn't saved yet blocks them.
+const step3Snapshot = {
+  price_plan: "extended",
+  plan_choice_v2: true,
+  premium: false,
+  donation_enabled: true,
+  donation_choice_v2: true,
+  donation_amount_chf: 1,
+  price_paid_chf: 51,
+} as Partial<ListingData>;
+const saved = { ...complete, price_paid_chf: 51 } as Partial<ListingData>;
+assert.equal(hasUnsavedStepInput(step3Snapshot, saved), false);
+assert.equal(hasUnsavedStepInput({ ...step3Snapshot, price_plan: "unlimited" }, saved), true); // plan card click
+assert.equal(hasUnsavedStepInput({ ...step3Snapshot, donation_enabled: false, donation_amount_chf: 0 }, saved), true); // switch
+assert.equal(hasUnsavedStepInput({ ...step3Snapshot, premium: true }, saved), true);
+// Step 1's snapshot holds form values: empty, null and missing count as the same, numbers also as text.
+const step1Snapshot = { vin: "", variant_id: "", title_suffix: "", km: "48000", year: 2020, provider_make: null, location: "Zürich" } as never;
+assert.equal(hasUnsavedStepInput(step1Snapshot, { ...complete, vin: null, variant_id: null, title_suffix: null } as never), false);
+assert.equal(hasUnsavedStepInput({ ...(step1Snapshot as object), location: "Bern" } as never, complete), true);
+// Nested offers compare by value, not by key order or empty fields.
+const offer = { enabled: true, lessor_name: "Bank", interest_rate_pct: 3.9, km_options: [10000] };
+assert.equal(
+  hasUnsavedStepInput({ leasing_offer: { km_options: [10000], interest_rate_pct: 3.9, lessor_name: "Bank", enabled: true, vollkasko: null } } as never, { leasing_offer: offer } as never),
+  false
+);
+assert.equal(hasUnsavedStepInput({ leasing_offer: { ...offer, interest_rate_pct: 4.1 } } as never, { leasing_offer: offer } as never), true);
+assert.equal(hasUnsavedStepInput({}, complete), false);
 
 console.log("test-wizard-resume: all checks passed");

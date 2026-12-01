@@ -3,13 +3,20 @@ import Head from "next/head";
 import { useRouter } from "next/router";
 import type { User } from "@supabase/supabase-js";
 import { isAuthApiError } from "@supabase/supabase-js";
+import { toast } from "sonner";
 import { Loader2, MailCheck } from "lucide-react";
 import AuthLayout from "@/components/buyauto/auth/AuthLayout";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import authService, { type EmailLinkType } from "@/services/authService";
 import { getMyListingDrafts } from "@/services/listingDraftService";
-import { RECOVERY_PATH, expiredLinkLoginPath, fallbackAuthNext, resolveAuthNext } from "@/lib/buyauto/authRedirect";
+import {
+  EXPIRED_RESET_LINK_NOTICE,
+  RECOVERY_PATH,
+  expiredLinkLoginPath,
+  fallbackAuthNext,
+  resolveAuthNext,
+} from "@/lib/buyauto/authRedirect";
 import { hasGuestListingDraft } from "@/lib/buyauto/guestListingDraft";
 import { hasAnyUserInput } from "@/components/buyauto/create-listing/wizardResume";
 import type { ListingData } from "@/lib/buyauto/types";
@@ -117,9 +124,16 @@ export default function AuthConfirmPage() {
 
     if (link.tokenHash && link.type) {
       try {
+        const { data: before } = await supabase.auth.getSession();
         const { user } = await authService.verifyEmailLink({ tokenHash: link.tokenHash, type: link.type });
         // Used up: never sent again, also not by «Nochmals versuchen».
         link.tokenHash = null;
+        // The link signs in its own account, replacing one this browser was
+        // signed in with: say so instead of switching silently.
+        const previous = before.session?.user;
+        if (previous && user && previous.id !== user.id && user.email) {
+          toast.info(`Du bist jetzt als ${user.email} angemeldet.`);
+        }
         await finish(link, user ?? null);
         return;
       } catch (error) {
@@ -135,6 +149,14 @@ export default function AuthConfirmPage() {
     // Used, expired or incomplete link. A browser that is signed in already
     // just continues; otherwise log in first, then continue to the target.
     const { data } = await supabase.auth.getSession();
+    if (link.type === "recovery") {
+      // Never «Neues Passwort» without the link's own recovery session: the
+      // session in this browser may belong to another account.
+      await router.replace(
+        data.session ? link.target : expiredLinkLoginPath(link.target, EXPIRED_RESET_LINK_NOTICE)
+      );
+      return;
+    }
     if (data.session) {
       await finish(link, data.session.user);
       return;

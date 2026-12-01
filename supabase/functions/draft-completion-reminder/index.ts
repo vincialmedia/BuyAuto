@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { Resend } from "npm:resend@3.2.0";
-import { buildLoginLink } from "../_shared/loginLink.ts";
+import { createLoginLinkBatch } from "../_shared/loginLink.ts";
 
 // One reminder email per owner, listing every draft they still have open.
 //
@@ -141,6 +141,7 @@ function countdownLabel(draft: DraftCandidate): string {
 // Copy. Subject and intro follow the most urgent draft in the digest.
 // ---------------------------------------------------------------------------
 
+// cta names one draft: the main button opens the first draft in the email.
 type Copy = { subject: string; preheader: string; heading: string; intro: string; cta: string };
 
 function buildCopy(params: {
@@ -178,7 +179,7 @@ function buildCopy(params: {
         intro: multi
           ? `Sie haben ${count} Entwürfe angefangen, aber noch nicht abgeschlossen. Sie liegen bereit – Sie machen jeweils genau dort weiter, wo Sie aufgehört haben.`
           : `Sie haben vor Kurzem angefangen zu inserieren, den Entwurf${forVehicle} aber noch nicht abgeschlossen. Er liegt bereit – Sie machen genau dort weiter, wo Sie aufgehört haben.`,
-        cta: multi ? "Entwürfe abschliessen" : "Entwurf abschliessen",
+        cta: "Entwurf abschliessen",
       };
     case 2:
       return {
@@ -188,7 +189,7 @@ function buildCopy(params: {
         intro: multi
           ? `${theseDrafts} liegen seit einer Weile unverändert bei uns. Falls beim Ausfüllen etwas nicht funktioniert hat oder eine Angabe unklar war: Antworten Sie einfach auf diese E-Mail, wir schauen es uns an.`
           : `Ihr Entwurf${forVehicle} liegt seit einer Weile unverändert bei uns. Falls beim Ausfüllen etwas nicht funktioniert hat oder eine Angabe unklar war: Antworten Sie einfach auf diese E-Mail, wir schauen es uns an.`,
-        cta: multi ? "Entwürfe öffnen" : "Entwurf öffnen",
+        cta: "Entwurf öffnen",
       };
     case 3:
       return {
@@ -208,7 +209,7 @@ function buildCopy(params: {
         intro: multi
           ? `Auf BuyAuto suchen täglich Interessentinnen und Interessenten nach passenden Fahrzeugen. Solange ${theseDrafts} nicht abgeschlossen sind, sieht sie niemand. Ein paar Klicks genügen.`
           : `Auf BuyAuto suchen täglich Interessentinnen und Interessenten nach passenden Fahrzeugen. Solange Ihr Entwurf${forVehicle} nicht abgeschlossen ist, sieht ihn niemand. Ein paar Klicks genügen.`,
-        cta: multi ? "Inserate veröffentlichen" : "Inserat veröffentlichen",
+        cta: "Inserat veröffentlichen",
       };
     case 5:
       return {
@@ -216,7 +217,7 @@ function buildCopy(params: {
         preheader: `${theseDrafts} werden bald automatisch archiviert.`,
         heading: multi ? "Ihre Entwürfe laufen bald ab" : "Ihr Entwurf läuft bald ab",
         intro: `Entwürfe, die ${ARCHIVE_AFTER_DAYS} Tage lang nicht bearbeitet werden, archivieren wir automatisch. Die Fristen sehen Sie unten. Bearbeiten Sie einen Entwurf, startet seine Frist neu.`,
-        cta: multi ? "Entwürfe jetzt sichern" : "Entwurf jetzt sichern",
+        cta: "Entwurf jetzt sichern",
       };
     default:
       return {
@@ -228,7 +229,7 @@ function buildCopy(params: {
         preheader: "Archiviert – danach werden die Entwürfe endgültig gelöscht.",
         heading: multi ? "Entwürfe wurden archiviert" : "Ihr Entwurf wurde archiviert",
         intro: `Nach ${ARCHIVE_AFTER_DAYS} Tagen ohne Bearbeitung archivieren wir Entwürfe und löschen sie ${DELETE_AFTER_ARCHIVE_DAYS} Tage später endgültig. Bearbeiten Sie einen Entwurf, stellen Sie ihn damit wieder her.`,
-        cta: multi ? "Entwürfe wiederherstellen" : "Entwurf wiederherstellen",
+        cta: "Entwurf wiederherstellen",
       };
   }
 }
@@ -624,6 +625,8 @@ serve(async (req) => {
     urgent: number;
   }> = [];
 
+  const loginLinkFor = createLoginLinkBatch({ admin: supabase, siteUrl: SITE_URL });
+
   for (const [ownerId, ownerDrafts] of byOwner) {
     // Most urgent first: archived ahead of active, then by time remaining. This
     // is also the order the digest lists them and the order that decides which
@@ -710,10 +713,8 @@ serve(async (req) => {
     // The main button opens the first draft in the email and signs the owner
     // in on the way: a one-time login link, only when this email goes to the
     // account's own auth address. Otherwise, or when Supabase is slow or
-    // fails, the plain link (the email is never held up by this).
-    const ctaUrl = await buildLoginLink({
-      admin: supabase,
-      siteUrl: SITE_URL,
+    // fails, the plain link (the run is never held up by more than seconds).
+    const ctaUrl = await loginLinkFor({
       userId: ownerId,
       recipientEmail: email,
       path: mostUrgent.resumePath,

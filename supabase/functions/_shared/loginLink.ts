@@ -95,6 +95,39 @@ async function generate(params: LoginLinkParams): Promise<string | null> {
   return confirmLink(siteUrl, hashedToken, path);
 }
 
+/** Time a batch (the draft reminder run) may spend waiting on Supabase for login links in total. */
+export const LOGIN_LINK_BATCH_BUDGET_MS = 20_000;
+
+/**
+ * Login links for a batch of emails sent one after another. After the first
+ * time-out, or once the waiting adds up to budgetMs, the rest of the batch gets
+ * plain links straight away: a slow Auth API delays the run by a few seconds,
+ * not by a few seconds per email.
+ */
+export function createLoginLinkBatch(options: {
+  admin: LoginLinkAdminClient;
+  siteUrl: string;
+  timeoutMs?: number;
+  budgetMs?: number;
+}): (params: { userId: string; recipientEmail: string; path: string }) => Promise<string> {
+  const timeoutMs = options.timeoutMs ?? LOGIN_LINK_TIMEOUT_MS;
+  const budgetMs = options.budgetMs ?? LOGIN_LINK_BATCH_BUDGET_MS;
+  let spentMs = 0;
+  let open = true;
+  return async (params) => {
+    if (!open) return plainLink(options.siteUrl, params.path);
+    const started = Date.now();
+    const link = await buildLoginLink({ admin: options.admin, siteUrl: options.siteUrl, timeoutMs, ...params });
+    const elapsed = Date.now() - started;
+    spentMs += elapsed;
+    if (elapsed >= timeoutMs || spentMs >= budgetMs) {
+      open = false;
+      console.warn("login link: plain links for the rest of this run");
+    }
+    return link;
+  };
+}
+
 /**
  * A one-time login link to `path` for the account `userId`, or the plain link
  * when that isn't possible within the time limit. Never throws.

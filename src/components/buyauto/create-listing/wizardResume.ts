@@ -187,3 +187,35 @@ export function resumeStepForRestore(
   const step = computeResumeStep(data, options);
   return options.lostPhotos > 0 && step > 4 ? 4 : step;
 }
+
+// Empty, null and missing count as the same; numbers also when typed as text.
+function normalizeStepValue(value: unknown): unknown {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value.trim())) return Number(value.trim());
+  if (Array.isArray(value)) return value.map(normalizeStepValue);
+  if (typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .map(([key, item]) => [key, normalizeStepValue(item)] as const)
+        .filter(([, item]) => item !== null)
+        .sort(([a], [b]) => a.localeCompare(b))
+    );
+  }
+  return value;
+}
+
+/**
+ * True when the open step shows input that isn't saved in the wizard data
+ * yet: its live values (the step's draft snapshot) differ from the data. A
+ * step keeps its input in its own form until «Weiter», so a progress-bar jump
+ * forward would drop it. Covers click-only controls (plan cards, switches)
+ * that fire no input event.
+ */
+export function hasUnsavedStepInput(live: Partial<ListingData>, saved: Partial<ListingData>): boolean {
+  const liveRecord = live as Record<string, unknown>;
+  const savedRecord = saved as Record<string, unknown>;
+  return Object.keys(liveRecord).some(
+    (key) => JSON.stringify(normalizeStepValue(liveRecord[key])) !== JSON.stringify(normalizeStepValue(savedRecord[key]))
+  );
+}

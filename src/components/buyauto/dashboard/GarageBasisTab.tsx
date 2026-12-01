@@ -118,9 +118,9 @@ export function GarageBasisTab({ garage, onUpdate }: GarageBasisTabProps) {
 
     setResetSending(true);
     try {
-      // Same canonical marker as authService.resetPassword — auth.tsx only
-      // recognizes type=recovery (plus the PASSWORD_RECOVERY event). On the
-      // Supabase Site URL's host in production, so Supabase accepts it.
+      // Same marker as authService.resetPassword (auth.tsx also accepts
+      // reset=true, plus the PASSWORD_RECOVERY event). On the Supabase Site
+      // URL's host in production, so Supabase accepts it.
       const redirectTo = authEmailRedirectUrl("/auth?type=recovery");
       const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
       if (error) throw error;
