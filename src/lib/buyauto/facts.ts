@@ -342,7 +342,7 @@ export const KKG = {
   },
 } as const;
 
-// ── Leasing offers of garages: Höchstzinssatz and Rechnungsbeispiel ────────
+// ── Leasing offers of garages: Höchstzinssatz and what a leasing ad states ──
 
 /**
  * Höchstzinssatz for leasing contracts (Art. 11 KKG): Art. 1 Abs. 1 of the
@@ -353,28 +353,34 @@ export const KKG = {
 export const LEASING_MAX_EFFECTIVE_RATE = {
   pct: 10,
   source: {
-    title: "Verordnung des EJPD über den Höchstzinssatz für Konsumkredite, SR 221.214.111, Art. 1",
+    title: "Verordnung des EJPD über den Höchstzinssatz für Konsumkredite, SR 221.214.111, Art. 1 Abs. 1",
     url: "https://www.fedlex.admin.ch/eli/cc/2021/791/de",
     stand: "Stand am 1. Januar 2026",
   },
 } as const;
 
 /**
- * What an ad with a leasing rate states, per KS/CS Kommunikation Schweiz
- * (applying Art. 3 Abs. 1 lit. l and n UWG): mandatory are the Kaufpreis, the
- * 1. grosse Rate (if any), the Leasingrate ab dem 2. Monat, the Laufzeit, the
- * effektiver Jahreszins, the Firma des Leasinggebers and the
- * Überschuldungshinweis; recommended are the km per year and the note on
- * obligatory Vollkasko insurance. The two sentences are verbatim from the
- * document's wording proposal. Checked 1.12.2026.
+ * What an ad for a car lease states, per SECO. The PBV-Wegleitung 2025
+ * («Übersicht über die notwendigen Angaben», Autoleasing) lists Höhe der
+ * Monatsraten, Laufzeit, Barzahlungspreis, effektiver Jahreszins, Fahrleistung
+ * in km/Jahr, Kaution and whether Vollkasko is included, and says these leasing
+ * details (UWG) can't be replaced by a reference to a web page. The brochure
+ * for motor vehicles adds that the example must be real, the financing company
+ * named and the ad has to say that no lease is granted if it leads to
+ * overindebtedness (Art. 3 Abs. 1 Bst. l und n UWG). The notice is verbatim from the
+ * Wegleitung's example ad. Checked 1.12.2026.
  */
 export const LEASING_AD_RULES = {
-  overindebtednessQuote: "Die Kreditvergabe ist verboten, falls sie zur Überschuldung des Leasingnehmers führt.",
-  vollkaskoQuote: "Vollkaskoversicherung obligatorisch.",
+  overindebtednessNotice: "Die Kreditvergabe ist verboten, falls sie zur Überschuldung der Konsumentin oder des Konsumenten führt.",
   source: {
-    title: "KS/CS Kommunikation Schweiz, Mitgliederinformation «Pflichtangaben bei der Werbung mit einem Leasingzinssatz»",
-    url: "https://www.agvs-upsa.ch/system/files/agvs/News/2020/20200423_Leasing/formulierungsvorschlag_kommunikation_schweiz.pdf",
-    stand: "15. November 2019",
+    title: "SECO, Preisbekanntgabeverordnung PBV, Wegleitung für die Praxis 2025",
+    url: "https://www.seco.admin.ch/dam/de/sd-web/37az5I4TCZV7/PBV-Brosch%C3%BCren-Wegleitung-SECO-2025-DE.pdf",
+    stand: "2025",
+  },
+  vehicleSource: {
+    title: "SECO, Preisbekanntgabe für Motorfahrzeuge",
+    url: "https://www.seco.admin.ch/dam/de/sd-web/i3XIJQQMce2F/PBV-Brosch%C3%BCren-Motorfahrzeuge-SECO-DE.pdf",
+    stand: "Aktualisierung 07.2021",
   },
 } as const;
 

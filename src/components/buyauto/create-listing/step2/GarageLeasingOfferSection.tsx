@@ -5,37 +5,37 @@ import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import { LEASING_MAX_EFFECTIVE_RATE } from "@/lib/buyauto/facts";
-import { formatChf, formatPercent, formatSwissInt } from "@/lib/buyauto/format";
-import { estimateRestwert } from "@/lib/buyauto/leasingMath";
+import { formatChf, formatPercent } from "@/lib/buyauto/format";
 import {
-  LEASING_DOWN_PAYMENT_MAX_PCT,
-  LEASING_KM_OPTIONS,
-  LEASING_RESIDUAL_MAX_PCT,
-  LEASING_RESIDUAL_MIN_PCT,
+  LEASING_RATE_CHECK_TOLERANCE_PCT,
   LEASING_TERM_MAX_MONTHS,
   LEASING_TERM_MIN_MONTHS,
   LESSOR_NAME_MAX_LENGTH,
-  leasingExampleForOffer,
+  VOLLKASKO_OPTIONS,
+  impliedEffectiveRatePct,
+  leasingExampleQuote,
   leasingExampleSentences,
+  leasingTermsFromOffer,
+  type VollkaskoOption,
 } from "@/lib/buyauto/leasingExample";
 
+/** The leasing fields of the offer form; the values come straight from the lessor's offer. */
 export interface GarageLeasingOfferFormValues {
   leasing_enabled: boolean;
   lessor_name?: string;
   interest_rate_pct?: number;
-  down_payment_pct?: number;
-  no_down_payment: boolean;
-  min_term_months?: number;
-  max_term_months?: number;
-  example_residual_pct?: number;
-  vollkasko_required: boolean;
-}
-
-export interface ListingInputsForRestwert {
-  year: number | null;
-  mileageKm: number | null;
+  leasing_term_months?: number;
+  leasing_km_per_year?: number;
+  leasing_monthly_rate_chf?: number;
+  leasing_first_rate_chf?: number;
+  leasing_residual_chf?: number;
+  leasing_deposit_chf?: number;
+  leasing_vollkasko?: string;
+  /** Form only: the garage confirms the figures are the lessor's for this price. */
+  leasing_confirmed: boolean;
 }
 
 export interface GarageLeasingOfferSectionProps<T extends GarageLeasingOfferFormValues> {
@@ -47,16 +47,18 @@ export interface GarageLeasingOfferSectionProps<T extends GarageLeasingOfferForm
   leasingEnabled: boolean;
 
   purchasePriceChf: number;
-  listingInputs: ListingInputsForRestwert;
 
-  /** The offer as the form holds it right now, for the preview of the Rechnungsbeispiel. */
+  /** The offer as the form holds it right now, for the preview and the figures check. */
   previewOffer: unknown;
-  /** Longest term entered (the example's term), or null while it is not a valid term. */
-  exampleTermMonths: number | null;
-  vollkaskoRequired: boolean;
+  vollkasko: string | undefined;
+  confirmed: boolean;
 }
 
-const EXAMPLE_KM_PER_YEAR = LEASING_KM_OPTIONS[0];
+const VOLLKASKO_LABEL: Record<VollkaskoOption, string> = {
+  required_not_included: "Obligatorisch, nicht in der Rate inbegriffen",
+  not_included: "Nicht in der Rate inbegriffen",
+  included: "In der Rate inbegriffen",
+};
 
 const inputClass =
   "bg-white border border-neutral-200/40 hover:border-neutral-300 focus:border-red-500 transition-colors shadow-sm";
@@ -66,43 +68,59 @@ function FieldError({ error }: { error: unknown }) {
   return typeof message === "string" ? <p className="text-sm text-red-500 font-light">{message}</p> : null;
 }
 
+function NumberField(props: {
+  id: string;
+  label: string;
+  hint?: string;
+  step: string;
+  min?: number;
+  max?: number;
+  register: UseFormRegister<any>;
+  error: unknown;
+  suffix?: string;
+}) {
+  const { id, label, hint, step, min, max, register, error, suffix } = props;
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id} className="text-sm font-medium text-neutral-700">
+        {label}
+      </Label>
+      <div className="relative">
+        <Input
+          id={id}
+          type="number"
+          inputMode="decimal"
+          step={step}
+          min={min}
+          max={max}
+          {...register(id, { valueAsNumber: true })}
+          className={suffix ? `${inputClass} pr-16` : inputClass}
+        />
+        {suffix ? (
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-neutral-500 font-light">{suffix}</span>
+        ) : null}
+      </div>
+      {hint ? <p className="text-xs text-neutral-500">{hint}</p> : null}
+      <FieldError error={error} />
+    </div>
+  );
+}
+
 export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues>(props: GarageLeasingOfferSectionProps<T>) {
-  const {
-    register,
-    setValue,
-    errors,
-    hasMounted,
-    leasingEnabled,
-    purchasePriceChf,
-    listingInputs,
-    previewOffer,
-    exampleTermMonths,
-    vollkaskoRequired,
-  } = props;
+  const { register, setValue, errors, hasMounted, leasingEnabled, purchasePriceChf, previewOffer, vollkasko, confirmed } = props;
 
   const anyErrors = errors as Record<string, unknown>;
+  const anyRegister = register as unknown as UseFormRegister<any>;
 
-  // BuyAuto's rough estimate for the example, only as a starting point next to the input.
-  const restwertEstimate = useMemo(() => {
-    if (!hasMounted || !leasingEnabled) return null;
-    if (!purchasePriceChf || purchasePriceChf <= 0) return null;
-    if (!listingInputs.year || listingInputs.mileageKm === null) return null;
-    if (exampleTermMonths === null) return null;
-
-    return estimateRestwert({
-      priceChf: purchasePriceChf,
-      year: listingInputs.year,
-      mileageKm: listingInputs.mileageKm,
-      termMonths: exampleTermMonths,
-      kmPerYear: EXAMPLE_KM_PER_YEAR,
-      currentYear: new Date().getFullYear(),
-    });
-  }, [exampleTermMonths, hasMounted, leasingEnabled, listingInputs, purchasePriceChf]);
-
-  const example = useMemo(
-    () => (hasMounted && leasingEnabled ? leasingExampleForOffer(previewOffer, purchasePriceChf) : null),
-    [hasMounted, leasingEnabled, previewOffer, purchasePriceChf]
+  const terms = useMemo(
+    () => (hasMounted && leasingEnabled ? leasingTermsFromOffer(previewOffer) : null),
+    [hasMounted, leasingEnabled, previewOffer]
   );
+  const impliedPct = useMemo(() => (terms ? impliedEffectiveRatePct(terms) : null), [terms]);
+  const rateMatches =
+    terms !== null && impliedPct !== null && Math.abs(impliedPct - terms.effectiveRatePct) <= LEASING_RATE_CHECK_TOLERANCE_PCT;
+
+  const priceLabel = purchasePriceChf > 0 ? formatChf(purchasePriceChf) : "dem Direktkaufpreis oben";
 
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-neutral-200/60 p-6">
@@ -110,10 +128,11 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
         <div>
           <p className="text-sm font-medium text-neutral-900">Leasing anbieten</p>
           <p className="text-sm text-neutral-600">
-            Käufer sehen auf der Detailseite ein Rechnungsbeispiel und einen Leasingrechner.
+            Käufer sehen auf der Detailseite das Rechnungsbeispiel deiner Leasinggesellschaft und einen Rechner für eine
+            höhere Anzahlung.
           </p>
           <p className="mt-1 text-xs text-neutral-500">
-            Trage die Werte aus der Offerte deiner Leasinggesellschaft für dieses Auto ein.
+            Übernimm die Werte aus der Offerte der Leasinggesellschaft für dieses Auto und diesen Preis.
           </p>
         </div>
         <Switch checked={leasingEnabled} onCheckedChange={(checked) => setValue("leasing_enabled" as any, checked as any)} />
@@ -138,132 +157,129 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
             <FieldError error={anyErrors.lessor_name} />
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="interest_rate_pct" className="text-sm font-medium text-neutral-700">
-              Effektiver Jahreszins (%) *
-            </Label>
-            <Input
-              id="interest_rate_pct"
-              type="number"
-              step="0.01"
-              min="0.01"
-              max={LEASING_MAX_EFFECTIVE_RATE.pct}
-              {...register("interest_rate_pct" as any, { valueAsNumber: true })}
-              className={inputClass}
-            />
-            <p className="text-xs text-neutral-500">
-              Aus der Offerte, höchstens {formatPercent(LEASING_MAX_EFFECTIVE_RATE.pct, 0)} (gesetzlicher Höchstzinssatz).
-            </p>
-            <FieldError error={anyErrors.interest_rate_pct} />
-          </div>
+          <NumberField
+            id="interest_rate_pct"
+            label="Effektiver Jahreszins (%) *"
+            hint={`Höchstens ${formatPercent(LEASING_MAX_EFFECTIVE_RATE.pct, 0)} (gesetzlicher Höchstzinssatz, SR 221.214.111).`}
+            step="0.01"
+            min={0.01}
+            max={LEASING_MAX_EFFECTIVE_RATE.pct}
+            register={anyRegister}
+            error={anyErrors.interest_rate_pct}
+          />
 
-          <div className="space-y-2">
-            <Label htmlFor="down_payment_pct" className="text-sm font-medium text-neutral-700">
-              Mindestanzahlung (%) *
-            </Label>
-            <Input
-              id="down_payment_pct"
-              type="number"
-              step="1"
-              min="0"
-              max={LEASING_DOWN_PAYMENT_MAX_PCT}
-              {...register("down_payment_pct" as any, { valueAsNumber: true })}
-              className={inputClass}
-            />
-            <p className="text-xs text-neutral-500">
-              Wird mit der ersten Monatsrate bezahlt. 0 heisst keine Anzahlung; im Rechner können Käufer mehr wählen.
-            </p>
-            <FieldError error={anyErrors.down_payment_pct} />
-          </div>
+          <NumberField
+            id="leasing_term_months"
+            label="Laufzeit (Monate) *"
+            hint={`Zwischen ${LEASING_TERM_MIN_MONTHS} und ${LEASING_TERM_MAX_MONTHS} Monaten.`}
+            step="1"
+            min={LEASING_TERM_MIN_MONTHS}
+            max={LEASING_TERM_MAX_MONTHS}
+            register={anyRegister}
+            error={anyErrors.leasing_term_months}
+          />
 
-          <div className="space-y-2">
-            <Label htmlFor="min_term_months" className="text-sm font-medium text-neutral-700">
-              Mindestlaufzeit (Monate) *
-            </Label>
-            <Input
-              id="min_term_months"
-              type="number"
-              step="1"
-              min={LEASING_TERM_MIN_MONTHS}
-              max={LEASING_TERM_MAX_MONTHS}
-              {...register("min_term_months" as any, { valueAsNumber: true })}
-              className={inputClass}
-            />
-            <FieldError error={anyErrors.min_term_months} />
-          </div>
+          <NumberField
+            id="leasing_km_per_year"
+            label="Fahrleistung (km pro Jahr) *"
+            step="1"
+            min={0}
+            register={anyRegister}
+            error={anyErrors.leasing_km_per_year}
+            suffix="km"
+          />
 
-          <div className="space-y-2">
-            <Label htmlFor="max_term_months" className="text-sm font-medium text-neutral-700">
-              Maximallaufzeit (Monate) *
-            </Label>
-            <Input
-              id="max_term_months"
-              type="number"
-              step="1"
-              min={LEASING_TERM_MIN_MONTHS}
-              max={LEASING_TERM_MAX_MONTHS}
-              {...register("max_term_months" as any, { valueAsNumber: true })}
-              className={inputClass}
-            />
-            <p className="text-xs text-neutral-500">
-              Zwischen {LEASING_TERM_MIN_MONTHS} und {LEASING_TERM_MAX_MONTHS} Monaten. Das Rechnungsbeispiel rechnet mit der Maximallaufzeit.
-            </p>
-            <FieldError error={anyErrors.max_term_months} />
-          </div>
+          <NumberField
+            id="leasing_monthly_rate_chf"
+            label="Leasingrate pro Monat *"
+            hint="Bei einer 1. grossen Rate die Rate ab dem 2. Monat."
+            step="0.01"
+            min={0}
+            register={anyRegister}
+            error={anyErrors.leasing_monthly_rate_chf}
+            suffix="CHF"
+          />
+
+          <NumberField
+            id="leasing_first_rate_chf"
+            label="1. grosse Rate (optional)"
+            hint="Nur wenn die Offerte eine erhöhte erste Zahlung hat. Nennt sie eine Sonderzahlung oder Anzahlung zusätzlich zur ersten Monatsrate, trag beide zusammen ein."
+            step="0.01"
+            min={0}
+            register={anyRegister}
+            error={anyErrors.leasing_first_rate_chf}
+            suffix="CHF"
+          />
+
+          <NumberField
+            id="leasing_residual_chf"
+            label="Restwert *"
+            step="0.01"
+            min={0}
+            register={anyRegister}
+            error={anyErrors.leasing_residual_chf}
+            suffix="CHF"
+          />
+
+          <NumberField
+            id="leasing_deposit_chf"
+            label="Kaution *"
+            hint="0, wenn die Offerte keine Kaution verlangt."
+            step="0.01"
+            min={0}
+            register={anyRegister}
+            error={anyErrors.leasing_deposit_chf}
+            suffix="CHF"
+          />
 
           <div className="space-y-2 md:col-span-2">
-            <Label htmlFor="example_residual_pct" className="text-sm font-medium text-neutral-700">
-              Restwert im Rechnungsbeispiel (% vom Kaufpreis) *
+            <Label htmlFor="leasing_vollkasko" className="text-sm font-medium text-neutral-700">
+              Vollkaskoversicherung *
             </Label>
-            <Input
-              id="example_residual_pct"
-              type="number"
-              step="0.01"
-              min={LEASING_RESIDUAL_MIN_PCT}
-              max={LEASING_RESIDUAL_MAX_PCT}
-              {...register("example_residual_pct" as any, { valueAsNumber: true })}
-              className={`${inputClass} md:max-w-xs`}
-            />
-            <p className="text-xs text-neutral-500">
-              Der Restwert aus der Offerte deiner Leasinggesellschaft
-              {exampleTermMonths !== null
-                ? ` für ${exampleTermMonths} Monate und ${formatSwissInt(EXAMPLE_KM_PER_YEAR)} km pro Jahr`
-                : ` für die Maximallaufzeit und ${formatSwissInt(EXAMPLE_KM_PER_YEAR)} km pro Jahr`}
-              .
-            </p>
-            {restwertEstimate && (
-              <p className="text-xs text-neutral-500">
-                Grobe Schätzung von BuyAuto für dieses Auto: {formatPercent(restwertEstimate.residualPct * 100, 0)} (
-                {formatChf(restwertEstimate.restwertChf)}). Massgebend ist die Offerte.
-              </p>
-            )}
-            <FieldError error={anyErrors.example_residual_pct} />
+            <Select
+              value={vollkasko ?? ""}
+              onValueChange={(value) => setValue("leasing_vollkasko" as any, value as any, { shouldDirty: true, shouldValidate: true })}
+            >
+              <SelectTrigger id="leasing_vollkasko" className="bg-white border border-neutral-200/60 md:max-w-md">
+                <SelectValue placeholder="Wie steht es in der Offerte?" />
+              </SelectTrigger>
+              <SelectContent>
+                {VOLLKASKO_OPTIONS.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    {VOLLKASKO_LABEL[option]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldError error={anyErrors.leasing_vollkasko} />
           </div>
 
           <div className="md:col-span-2 flex items-start gap-3">
             <Checkbox
-              id="vollkasko_required"
-              checked={vollkaskoRequired}
+              id="leasing_confirmed"
+              checked={confirmed}
               onCheckedChange={(checked) =>
-                setValue("vollkasko_required" as any, (checked === true) as any, { shouldDirty: true })
+                setValue("leasing_confirmed" as any, (checked === true) as any, { shouldDirty: true, shouldValidate: true })
               }
               className="mt-0.5"
             />
             <div className="space-y-1">
-              <Label htmlFor="vollkasko_required" className="text-sm font-medium text-neutral-700">
-                Vollkaskoversicherung obligatorisch
+              <Label htmlFor="leasing_confirmed" className="text-sm font-medium text-neutral-700">
+                Die Werte stammen aus der Offerte der Leasinggesellschaft für den Barzahlungspreis von {priceLabel}. *
               </Label>
               <p className="text-xs text-neutral-500">
-                Ankreuzen, wenn deine Leasinggesellschaft sie verlangt. Das Rechnungsbeispiel weist dann darauf hin.
+                Änderst du später den Preis, zeigt BuyAuto keine Leasingrate mehr, bis du die Werte für den neuen Preis
+                einträgst.
               </p>
+              <FieldError error={anyErrors.leasing_confirmed} />
             </div>
           </div>
 
           <div className="md:col-span-2 rounded-2xl border border-red-200/60 bg-gradient-to-br from-red-50/50 via-white to-white p-5 shadow-sm">
             <p className="text-sm font-semibold text-neutral-900">So sehen Käufer das Rechnungsbeispiel</p>
-            {example ? (
+            {terms ? (
               <div className="mt-3 space-y-2 text-sm text-neutral-800 leading-relaxed">
-                {leasingExampleSentences(example).map((sentence) => (
+                {leasingExampleSentences(leasingExampleQuote(terms)).map((sentence) => (
                   <p key={sentence}>{sentence}</p>
                 ))}
               </div>
@@ -272,16 +288,19 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
                 Sobald alle Felder gültig ausgefüllt sind, erscheint hier das Rechnungsbeispiel.
               </p>
             )}
-            <p className="mt-3 text-xs text-neutral-500">
-              Vergleiche Rate und 1. grosse Rate mit der Offerte. Weichen sie ab, prüfe Anzahlung, Laufzeit und Restwert.
-              Die Anzahlung wird mit der ersten Monatsrate fällig; zusammen sind sie die 1. grosse Rate.
-            </p>
-          </div>
 
-          <div className="md:col-span-2">
-            <p className="text-xs text-neutral-500">
-              Kilometer im Rechner: {LEASING_KM_OPTIONS.map((km) => formatSwissInt(km)).join(", ")} km pro Jahr.
-            </p>
+            {terms && impliedPct !== null && !rateMatches && (
+              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                Kontrolle: Barzahlungspreis, Raten und Restwert ergeben einen effektiven Jahreszins von{" "}
+                {formatPercent(impliedPct)}, eingetragen sind {formatPercent(terms.effectiveRatePct)}. Prüfe die Werte mit
+                der Offerte.
+              </p>
+            )}
+            {terms && impliedPct === null && (
+              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                Kontrolle: Zu diesen Werten passt kein Zinssatz. Prüfe Raten, Restwert und Barzahlungspreis mit der Offerte.
+              </p>
+            )}
           </div>
         </div>
       )}

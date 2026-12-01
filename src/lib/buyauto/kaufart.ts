@@ -125,8 +125,9 @@ export function monthsUntilContractEnd(contractEndDate: string | null | undefine
 
 /**
  * New-leasing financing on the listing (financing_type 'leasing' or an enabled
- * leasing_offer). On a Direktkauf this is the "Leasing" variant: Leasing chip,
- * "Ab CHF … / Monat" teaser and calculator — today's handling, kept as is.
+ * leasing_offer). On a Direktkauf this is the "Leasing" variant: Leasing chip on
+ * the card, and on the detail page the lessor's Rechnungsbeispiel and calculator
+ * (leasingExample.ts) when the example matches the current price.
  */
 export function hasNewLeasingFinancing(source: { financing_type?: string | null; leasing_offer?: unknown }): boolean {
   return source.financing_type === "leasing" || asObject(source.leasing_offer)?.enabled === true;

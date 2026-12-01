@@ -231,7 +231,6 @@ function normalizeLeasingOfferForDirectPurchaseInsert(
     throw new Error(`Leasing-Angebot: ${issues[0].message}.`);
   }
 
-  const noDownPayment = offer.no_down_payment === true;
   const clean = cleanLeasingOfferFields(offer);
 
   const takeover = (offer as LeasingOfferPayload).lease_takeover_offer;
@@ -246,12 +245,16 @@ function normalizeLeasingOfferForDirectPurchaseInsert(
     lessor_name: clean.lessor_name,
     interest_rate_pct: clean.interest_rate_pct,
     down_payment_pct: clean.down_payment_pct,
-    no_down_payment: noDownPayment,
+    no_down_payment: clean.no_down_payment,
     min_term_months: clean.min_term_months,
     max_term_months: clean.max_term_months,
     km_options: clean.km_options,
-    example_residual_pct: clean.example_residual_pct,
-    vollkasko_required: clean.vollkasko_required,
+    example_price_chf: clean.example_price_chf,
+    example_first_rate_chf: clean.example_first_rate_chf,
+    example_monthly_rate_chf: clean.example_monthly_rate_chf,
+    example_residual_chf: clean.example_residual_chf,
+    example_deposit_chf: clean.example_deposit_chf,
+    vollkasko: clean.vollkasko,
     lease_takeover_offer:
       takeover?.enabled === true
         ? {

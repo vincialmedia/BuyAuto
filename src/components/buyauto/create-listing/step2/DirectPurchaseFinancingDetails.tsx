@@ -21,18 +21,17 @@ import {
 import { updateListingDraft } from "@/services/listingDraftService";
 import { contractEndDateForListingWrite, normalizeContractEndDate } from "@/lib/buyauto/contractEndDate";
 import {
+  cleanLeasingOfferFields,
   cleanLessorName,
   leasingOfferIssues,
-  LEASING_KM_OPTIONS,
-  LEASING_TERM_MAX_MONTHS,
-  LEASING_TERM_MIN_MONTHS,
+  leasingTermsFromOffer,
+  type LeasingOfferField,
+  type LeasingOfferInput,
 } from "@/lib/buyauto/leasingExample";
 import type { LeasingOffer } from "@/lib/buyauto/types";
 
 import { LeaseTakeoverOfferSection, type LeaseTakeoverOfferFormValues } from "./LeaseTakeoverOfferSection";
 import { GarageLeasingOfferSection, type GarageLeasingOfferFormValues } from "./GarageLeasingOfferSection";
-
-const DEFAULT_KM_OPTIONS = [...LEASING_KM_OPTIONS];
 
 type DirectPurchaseFinancingForm = {
   purchase_price_chf?: number;
@@ -46,15 +45,19 @@ type DirectPurchaseFinancingForm = {
   lease_takeover_remaining_km?: number;
   lease_takeover_pickup_canton_code?: string;
 
+  // Garage leasing offer: the lessor's Rechnungsbeispiel, copied from its offer.
   leasing_enabled: boolean;
   lessor_name?: string;
   interest_rate_pct?: number;
-  down_payment_pct?: number;
-  no_down_payment: boolean;
-  min_term_months?: number;
-  max_term_months?: number;
-  example_residual_pct?: number;
-  vollkasko_required: boolean;
+  leasing_term_months?: number;
+  leasing_km_per_year?: number;
+  leasing_monthly_rate_chf?: number;
+  leasing_first_rate_chf?: number;
+  leasing_residual_chf?: number;
+  leasing_deposit_chf?: number;
+  leasing_vollkasko?: string;
+  /** Form only: the figures are the lessor's for the current price. */
+  leasing_confirmed: boolean;
 };
 
 function toNumberOrUndefined(value: unknown): number | undefined {
@@ -83,24 +86,53 @@ function roundTwoDecimals(value: number | undefined): number | undefined {
 }
 
 /**
- * The enabled leasing offer as the form holds it (the caller adds a takeover
- * offer). Empty fields stay out instead of becoming 0; the save path checks the
- * complete offer again (createListingService).
+ * The leasing offer as the form holds it, in the stored field names. Empty
+ * fields stay out instead of becoming 0. The Barzahlungspreis goes in only
+ * with priceConfirmed: the garage confirmed the figures are the lessor's for it.
  */
-function leasingOfferFromValues(values: Partial<DirectPurchaseFinancingForm>) {
+function leasingOfferInputFromValues(values: Partial<DirectPurchaseFinancingForm>, priceConfirmed: boolean): LeasingOfferInput {
+  const term = finiteOrUndefined(values.leasing_term_months);
+  const km = finiteOrUndefined(values.leasing_km_per_year);
+  const price = finiteOrUndefined(values.purchase_price_chf);
   return {
-    enabled: true,
     lessor_name: cleanLessorName(values.lessor_name),
     interest_rate_pct: roundTwoDecimals(finiteOrUndefined(values.interest_rate_pct)),
-    down_payment_pct: roundTwoDecimals(finiteOrUndefined(values.down_payment_pct)),
-    no_down_payment: false,
-    min_term_months: finiteOrUndefined(values.min_term_months),
-    max_term_months: finiteOrUndefined(values.max_term_months),
-    km_options: DEFAULT_KM_OPTIONS,
-    example_residual_pct: roundTwoDecimals(finiteOrUndefined(values.example_residual_pct)),
-    vollkasko_required: values.vollkasko_required === true,
+    min_term_months: term,
+    max_term_months: term,
+    km_options: km === undefined ? [] : [km],
+    example_price_chf: priceConfirmed && price !== undefined && price > 0 ? Math.round(price) : undefined,
+    example_first_rate_chf: roundTwoDecimals(finiteOrUndefined(values.leasing_first_rate_chf)),
+    example_monthly_rate_chf: roundTwoDecimals(finiteOrUndefined(values.leasing_monthly_rate_chf)),
+    example_residual_chf: roundTwoDecimals(finiteOrUndefined(values.leasing_residual_chf)),
+    example_deposit_chf: roundTwoDecimals(finiteOrUndefined(values.leasing_deposit_chf)),
+    vollkasko: values.leasing_vollkasko || undefined,
   };
 }
+
+/**
+ * The enabled leasing offer to store, or null while it is incomplete or not
+ * confirmed. The caller adds a takeover offer. The save path checks it again
+ * (createListingService).
+ */
+function completeLeasingOffer(values: Partial<DirectPurchaseFinancingForm>) {
+  const input = leasingOfferInputFromValues(values, values.leasing_confirmed === true);
+  if (leasingOfferIssues(input).length > 0) return null;
+  return { enabled: true, ...cleanLeasingOfferFields(input) };
+}
+
+/** Where each offer check shows its message in this form (the price has its own field). */
+const LEASING_FORM_FIELD: Record<LeasingOfferField, keyof DirectPurchaseFinancingForm | null> = {
+  lessor_name: "lessor_name",
+  interest_rate_pct: "interest_rate_pct",
+  term_months: "leasing_term_months",
+  km_per_year: "leasing_km_per_year",
+  monthly_rate_chf: "leasing_monthly_rate_chf",
+  first_rate_chf: "leasing_first_rate_chf",
+  residual_chf: "leasing_residual_chf",
+  deposit_chf: "leasing_deposit_chf",
+  vollkasko: "leasing_vollkasko",
+  price_chf: null,
+};
 
 /** Empty number inputs give NaN (valueAsNumber); read them as not filled in. */
 const optionalNumber = z.preprocess(
@@ -175,12 +207,14 @@ const directPurchaseFinancingSchema = z
     leasing_enabled: z.boolean().default(false),
     lessor_name: z.string().optional(),
     interest_rate_pct: optionalNumber,
-    down_payment_pct: optionalNumber,
-    no_down_payment: z.boolean().default(false),
-    min_term_months: optionalNumber,
-    max_term_months: optionalNumber,
-    example_residual_pct: optionalNumber,
-    vollkasko_required: z.boolean().default(false),
+    leasing_term_months: optionalNumber,
+    leasing_km_per_year: optionalNumber,
+    leasing_monthly_rate_chf: optionalNumber,
+    leasing_first_rate_chf: optionalNumber,
+    leasing_residual_chf: optionalNumber,
+    leasing_deposit_chf: optionalNumber,
+    leasing_vollkasko: z.string().optional(),
+    leasing_confirmed: z.boolean().default(false),
   })
   .superRefine((values, ctx) => {
     if (!values.lease_takeover_enabled) {
@@ -219,16 +253,16 @@ const directPurchaseFinancingSchema = z
     if (!values.leasing_enabled) return;
 
     // The same checks as the save path and the listing page (leasingExample.ts).
-    for (const issue of leasingOfferIssues({
-      lessor_name: values.lessor_name,
-      interest_rate_pct: values.interest_rate_pct,
-      down_payment_pct: values.down_payment_pct,
-      no_down_payment: false,
-      min_term_months: values.min_term_months,
-      max_term_months: values.max_term_months,
-      example_residual_pct: values.example_residual_pct,
-    })) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [issue.field], message: issue.message });
+    for (const issue of leasingOfferIssues(leasingOfferInputFromValues(values, true))) {
+      const field = LEASING_FORM_FIELD[issue.field];
+      if (field) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: issue.message });
+    }
+    if (values.leasing_confirmed !== true) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["leasing_confirmed"],
+        message: "Bitte bestätige, dass die Werte aus der Offerte für diesen Preis stammen",
+      });
     }
   });
 
@@ -248,7 +282,9 @@ export function DirectPurchaseFinancingDetails() {
   }, [data]);
 
   const existingTakeover = existingOffer?.lease_takeover_offer ?? null;
-  const existingLeasingOffer = existingOffer?.enabled === true ? existingOffer : null;
+  // Prefill only from a complete offer of this form; an incomplete one or one
+  // from an older form starts empty.
+  const existingLeasingTerms = useMemo(() => leasingTermsFromOffer(existingOffer), [existingOffer]);
 
   // A Leasing offer is garage-only. The initial value is still derived purely
   // from the listing data (the profile may not be resolved when the form
@@ -266,16 +302,6 @@ export function DirectPurchaseFinancingDetails() {
   useEffect(() => {
     setHasMounted(true);
   }, []);
-
-  const listingInputs = useMemo(() => {
-    const yearNum = Number(data.year);
-    const mileageKm = getMileageKmFromWizardData(data);
-
-    return {
-      year: Number.isFinite(yearNum) && yearNum > 1900 ? yearNum : null,
-      mileageKm,
-    };
-  }, [data]);
 
   const step1CantonCode = useMemo(() => normalizeCantonCode((data as any)?.canton_code), [data]);
 
@@ -311,18 +337,22 @@ export function DirectPurchaseFinancingDetails() {
       // UI field removed; keep empty for backward compatibility, but we don't rely on it.
       lease_takeover_pickup_canton_code: "",
 
-      // Prefilled only from a real leasing offer: the carrier of a takeover offer
-      // stores 0 for rate and terms. No default rate or Restwert: both come from
-      // the lessor's offer.
+      // Every leasing figure comes from the lessor's offer: no defaults. The
+      // confirmation carries over only while the price is the one the offer was for.
       leasing_enabled: leasingEnabledInitial,
-      lessor_name: existingLeasingOffer ? cleanLessorName(existingLeasingOffer.lessor_name) : "",
-      interest_rate_pct: finiteOrUndefined(existingLeasingOffer?.interest_rate_pct),
-      down_payment_pct: finiteOrUndefined(existingLeasingOffer?.down_payment_pct) ?? 0,
-      no_down_payment: false,
-      min_term_months: finiteOrUndefined(existingLeasingOffer?.min_term_months) ?? LEASING_TERM_MIN_MONTHS,
-      max_term_months: finiteOrUndefined(existingLeasingOffer?.max_term_months) ?? LEASING_TERM_MAX_MONTHS,
-      example_residual_pct: finiteOrUndefined(existingLeasingOffer?.example_residual_pct),
-      vollkasko_required: existingLeasingOffer?.vollkasko_required === true,
+      lessor_name: existingLeasingTerms?.lessorName ?? "",
+      interest_rate_pct: existingLeasingTerms?.effectiveRatePct,
+      leasing_term_months: existingLeasingTerms?.termMonths,
+      leasing_km_per_year: existingLeasingTerms?.kmPerYear,
+      leasing_monthly_rate_chf: existingLeasingTerms?.monthlyRateChf,
+      leasing_first_rate_chf:
+        existingLeasingTerms && existingLeasingTerms.firstRateChf > 0 ? existingLeasingTerms.firstRateChf : undefined,
+      leasing_residual_chf: existingLeasingTerms?.residualChf,
+      leasing_deposit_chf: existingLeasingTerms?.depositChf,
+      leasing_vollkasko: existingLeasingTerms?.vollkasko,
+      leasing_confirmed:
+        existingLeasingTerms !== null &&
+        existingLeasingTerms.priceChf === toNumberOrUndefined((data as unknown as { purchase_price_chf?: unknown }).purchase_price_chf),
     },
     mode: "onBlur",
   });
@@ -330,42 +360,62 @@ export function DirectPurchaseFinancingDetails() {
   const leasingEnabled = Boolean(watch("leasing_enabled"));
   const leaseTakeoverEnabled = Boolean(watch("lease_takeover_enabled"));
 
-  // The leasing offer as typed so far, for the Rechnungsbeispiel preview.
+  // The leasing offer as typed so far, for the Rechnungsbeispiel preview and its check.
+  const watchedPurchasePrice = watch("purchase_price_chf");
   const watchedLessorName = watch("lessor_name");
   const watchedInterestRatePct = watch("interest_rate_pct");
-  const watchedDownPaymentPct = watch("down_payment_pct");
-  const watchedMinTermMonths = watch("min_term_months");
-  const watchedMaxTermMonths = watch("max_term_months");
-  const watchedExampleResidualPct = watch("example_residual_pct");
-  const watchedVollkaskoRequired = watch("vollkasko_required") === true;
+  const watchedTermMonths = watch("leasing_term_months");
+  const watchedKmPerYear = watch("leasing_km_per_year");
+  const watchedMonthlyRateChf = watch("leasing_monthly_rate_chf");
+  const watchedFirstRateChf = watch("leasing_first_rate_chf");
+  const watchedResidualChf = watch("leasing_residual_chf");
+  const watchedDepositChf = watch("leasing_deposit_chf");
+  const watchedVollkasko = watch("leasing_vollkasko");
+  const watchedConfirmed = watch("leasing_confirmed") === true;
   const previewLeasingOffer = useMemo(
     () =>
       leasingEnabled
-        ? leasingOfferFromValues({
-            lessor_name: watchedLessorName,
-            interest_rate_pct: watchedInterestRatePct,
-            down_payment_pct: watchedDownPaymentPct,
-            min_term_months: watchedMinTermMonths,
-            max_term_months: watchedMaxTermMonths,
-            example_residual_pct: watchedExampleResidualPct,
-            vollkasko_required: watchedVollkaskoRequired,
-          })
+        ? {
+            enabled: true,
+            ...leasingOfferInputFromValues(
+              {
+                purchase_price_chf: watchedPurchasePrice,
+                lessor_name: watchedLessorName,
+                interest_rate_pct: watchedInterestRatePct,
+                leasing_term_months: watchedTermMonths,
+                leasing_km_per_year: watchedKmPerYear,
+                leasing_monthly_rate_chf: watchedMonthlyRateChf,
+                leasing_first_rate_chf: watchedFirstRateChf,
+                leasing_residual_chf: watchedResidualChf,
+                leasing_deposit_chf: watchedDepositChf,
+                leasing_vollkasko: watchedVollkasko,
+              },
+              true
+            ),
+          }
         : null,
     [
       leasingEnabled,
-      watchedDownPaymentPct,
-      watchedExampleResidualPct,
+      watchedDepositChf,
+      watchedFirstRateChf,
       watchedInterestRatePct,
+      watchedKmPerYear,
       watchedLessorName,
-      watchedMaxTermMonths,
-      watchedMinTermMonths,
-      watchedVollkaskoRequired,
+      watchedMonthlyRateChf,
+      watchedPurchasePrice,
+      watchedResidualChf,
+      watchedTermMonths,
+      watchedVollkasko,
     ]
   );
-  const exampleTermMonths = (() => {
-    const max = finiteOrUndefined(watchedMaxTermMonths);
-    return max !== undefined && Number.isInteger(max) && max >= LEASING_TERM_MIN_MONTHS && max <= LEASING_TERM_MAX_MONTHS ? max : null;
-  })();
+
+  // A new price needs the lessor's figures for that price: the confirmation goes.
+  const lastPurchasePriceRef = useRef(watchedPurchasePrice);
+  useEffect(() => {
+    if (lastPurchasePriceRef.current === watchedPurchasePrice) return;
+    lastPurchasePriceRef.current = watchedPurchasePrice;
+    if (getValues("leasing_confirmed")) setValue("leasing_confirmed", false, { shouldValidate: false });
+  }, [getValues, setValue, watchedPurchasePrice]);
 
   useEffect(() => {
     if (!hasMounted) return;
@@ -396,28 +446,32 @@ export function DirectPurchaseFinancingDetails() {
               }
             : undefined;
 
-        const leasingOffer =
-          leasingEnabledNow
-            ? {
-                ...leasingOfferFromValues(values as Partial<DirectPurchaseFinancingForm>),
-                lease_takeover_offer: leaseTakeoverOffer,
-              }
-            : leaseTakeoverOffer
-              ? {
-                  enabled: false,
-                  interest_rate_pct: 0,
-                  down_payment_pct: 0,
-                  no_down_payment: false,
-                  min_term_months: 0,
-                  max_term_months: 0,
-                  lease_takeover_offer: leaseTakeoverOffer,
-                }
-              : null;
+        // While the leasing offer is incomplete or unconfirmed, the wizard keeps
+        // its last saved financing: a half-typed offer must never reach a save
+        // from another step (Step 1 saves an existing listing with it).
+        const completeOffer = leasingEnabledNow ? completeLeasingOffer(values as Partial<DirectPurchaseFinancingForm>) : null;
+        const financingPatch = leasingEnabledNow
+          ? completeOffer
+            ? { financing_type: "leasing", leasing_offer: { ...completeOffer, lease_takeover_offer: leaseTakeoverOffer } }
+            : {}
+          : {
+              financing_type: "cash",
+              leasing_offer: leaseTakeoverOffer
+                ? {
+                    enabled: false,
+                    interest_rate_pct: 0,
+                    down_payment_pct: 0,
+                    no_down_payment: false,
+                    min_term_months: 0,
+                    max_term_months: 0,
+                    lease_takeover_offer: leaseTakeoverOffer,
+                  }
+                : null,
+            };
 
         updateData({
           deal_type: "direct_purchase",
-          financing_type: leasingEnabledNow ? "leasing" : "cash",
-          leasing_offer: leasingOffer as any,
+          ...financingPatch,
           purchase_price_chf: purchasePriceChfClean,
           contract_end_date: leaseTakeoverEnabledNow
             ? normalizeContractEndDate(values?.lease_takeover_contract_end_date)
@@ -458,28 +512,30 @@ export function DirectPurchaseFinancingDetails() {
             }
           : undefined;
 
-      const leasingOffer =
-        leasingEnabledNow
-          ? {
-              ...leasingOfferFromValues(values),
-              lease_takeover_offer: leaseTakeoverOffer,
-            }
-          : leaseTakeoverOffer
-            ? {
-                enabled: false,
-                interest_rate_pct: 0,
-                down_payment_pct: 0,
-                no_down_payment: false,
-                min_term_months: 0,
-                max_term_months: 0,
-                lease_takeover_offer: leaseTakeoverOffer,
-              }
-            : null;
+      // Same rule as the autosave: an incomplete leasing offer leaves the saved financing as it is.
+      const completeOffer = leasingEnabledNow ? completeLeasingOffer(values) : null;
+      const financingPatch = leasingEnabledNow
+        ? completeOffer
+          ? { financing_type: "leasing", leasing_offer: { ...completeOffer, lease_takeover_offer: leaseTakeoverOffer } }
+          : {}
+        : {
+            financing_type: "cash",
+            leasing_offer: leaseTakeoverOffer
+              ? {
+                  enabled: false,
+                  interest_rate_pct: 0,
+                  down_payment_pct: 0,
+                  no_down_payment: false,
+                  min_term_months: 0,
+                  max_term_months: 0,
+                  lease_takeover_offer: leaseTakeoverOffer,
+                }
+              : null,
+          };
 
       return {
         deal_type: "direct_purchase",
-        financing_type: leasingEnabledNow ? "leasing" : "cash",
-        leasing_offer: leasingOffer,
+        ...financingPatch,
         purchase_price_chf: purchasePriceChf,
         contract_end_date: leaseTakeoverEnabledNow
           ? normalizeContractEndDate(values.lease_takeover_contract_end_date)
@@ -568,10 +624,14 @@ export function DirectPurchaseFinancingDetails() {
     clearErrors([
       "lessor_name",
       "interest_rate_pct",
-      "down_payment_pct",
-      "min_term_months",
-      "max_term_months",
-      "example_residual_pct",
+      "leasing_term_months",
+      "leasing_km_per_year",
+      "leasing_monthly_rate_chf",
+      "leasing_first_rate_chf",
+      "leasing_residual_chf",
+      "leasing_deposit_chf",
+      "leasing_vollkasko",
+      "leasing_confirmed",
     ] as any);
   }, [clearErrors, leasingEnabled]);
 
@@ -603,13 +663,14 @@ export function DirectPurchaseFinancingDetails() {
             }
           : undefined;
 
-      // Validated by the schema above, so every leasing field is filled in here.
+      // The schema above already checked the leasing offer and its confirmation.
+      const completeOffer = leasingEnabled ? completeLeasingOffer(formData) : null;
+      if (leasingEnabled && !completeOffer) {
+        throw new Error("Leasing-Angebot: Bitte prüfe die Angaben aus der Offerte.");
+      }
       const leasingOffer =
-        leasingEnabled
-          ? ({
-              ...leasingOfferFromValues(formData),
-              lease_takeover_offer: leaseTakeoverOffer,
-            } as LeasingOffer)
+        leasingEnabled && completeOffer
+          ? ({ ...completeOffer, lease_takeover_offer: leaseTakeoverOffer } as LeasingOffer)
           : leaseTakeoverOffer
             ? {
                 enabled: false,
@@ -852,10 +913,9 @@ export function DirectPurchaseFinancingDetails() {
             hasMounted={hasMounted}
             leasingEnabled={leasingEnabled}
             purchasePriceChf={purchasePriceChf}
-            listingInputs={listingInputs}
             previewOffer={previewLeasingOffer}
-            exampleTermMonths={exampleTermMonths}
-            vollkaskoRequired={watchedVollkaskoRequired}
+            vollkasko={watchedVollkasko}
+            confirmed={watchedConfirmed}
           />
         )}
 

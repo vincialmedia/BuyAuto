@@ -15,25 +15,35 @@ export interface LeaseTakeoverOffer {
 /**
  * Garage leasing offer (financing_type 'leasing'), or the carrier of a
  * Leasingübernahme offer on a Direktkauf (enabled false, rate and terms 0).
- * What a complete offer needs before BuyAuto shows a rate: leasingExample.ts.
+ * An enabled offer holds the lessor's Rechnungsbeispiel as the garage copied it
+ * from the lessor's offer; what it needs before BuyAuto shows a rate:
+ * leasingExample.ts.
  */
 export interface LeasingOffer {
   enabled: boolean;
   /** Effektiver Jahreszins in percent, from the lessor's offer. */
   interest_rate_pct: number;
-  /** Minimum Anzahlung in percent of the price, paid with the first rate. */
+  /** Derived: Anzahlung (1. grosse Rate minus Leasingrate) in percent of the price, for older readers. */
   down_payment_pct: number;
+  /** Derived: the example has no 1. grosse Rate. */
   no_down_payment: boolean;
+  /** The example's term; min and max are equal (the database check needs both). */
   min_term_months: number;
   max_term_months: number;
+  /** The example's km per year, as a one-entry list. */
   km_options?: number[];
-  /** Firma der Leasinggesellschaft; required for an enabled offer. */
+  /** Firma der Leasinggesellschaft. */
   lessor_name?: string;
-  /** Restwert in percent of the price for the example (longest term, fewest km), from the lessor's offer. */
-  example_residual_pct?: number;
-  /** The lessor requires Vollkasko insurance; the example then says so. */
-  vollkasko_required?: boolean;
-  /** Superseded by example_residual_pct; older rows may still carry it. */
+  /** Barzahlungspreis the example is for; no rate is shown once the listing's price differs. */
+  example_price_chf?: number;
+  /** 1. grosse Rate; 0 when the offer has none. */
+  example_first_rate_chf?: number;
+  example_monthly_rate_chf?: number;
+  example_residual_chf?: number;
+  /** Kaution; 0 when there is none. */
+  example_deposit_chf?: number;
+  vollkasko?: "required_not_included" | "not_included" | "included";
+  /** From the first version of the offer form; no longer written or read. */
   residual_pct_adjustment_pp?: number;
   lease_takeover_offer?: LeaseTakeoverOffer;
 }

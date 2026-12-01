@@ -4,9 +4,8 @@ import { Listing } from "@/lib/buyauto/types";
 import { Star, MapPin, Gauge, Fuel, Settings } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { leasingExampleForOffer } from "@/lib/buyauto/leasingExample";
 import { hasNewLeasingFinancing, KAUFART_LABEL, kaufartOf } from "@/lib/buyauto/kaufart";
-import { formatChf, formatChfRappen, formatSwissInt } from "@/lib/buyauto/format";
+import { formatChf, formatSwissInt } from "@/lib/buyauto/format";
 import { buildListingHref } from "@/lib/buyauto/listingUrl";
 import { getImageVariant } from "@/lib/buyauto/imageVariant";
 
@@ -48,14 +47,12 @@ export function ModernListingCard({ listing, onDetailsClick, priority = false, o
   const purchasePriceChf =
     typeof listing.purchasePriceCHF === "number" && listing.purchasePriceCHF > 0 ? listing.purchasePriceCHF : null;
 
-  // "Leasing" = a Direktkauf with a new-leasing financing offer (blue chip).
+  // "Leasing" = a Direktkauf with a new-leasing financing offer: blue chip, and
+  // the Kaufpreis like any Direktkauf. A leasing rate must stand next to all of
+  // its details (Barzahlungspreis, Laufzeit, effektiver Jahreszins, Kaution,
+  // Leasinggesellschaft …; SECO: they can't be moved to a linked page), so the
+  // rate and its Rechnungsbeispiel live on the listing page only.
   const isLeasing = !isLeaseTakeover && hasNewLeasingFinancing(listing);
-
-  // The rate of the offer's Rechnungsbeispiel, the same one the listing page
-  // prints with the full details, to the Rappen ("/ Mt." keeps it on one line in
-  // the three-column grid). Without a complete offer (lessor, effective rate,
-  // the lessor's Restwert) the card shows no rate.
-  const teaserMonthlyChf = isLeasing ? (leasingExampleForOffer(listing.leasing_offer, purchasePriceChf)?.monthlyRateChf ?? null) : null;
 
   const dealLabel = isLeaseTakeover ? KAUFART_LABEL.lease_takeover : isLeasing ? "Leasing" : KAUFART_LABEL.direct_purchase;
   const dealChipClass = isLeaseTakeover
@@ -75,16 +72,9 @@ export function ModernListingCard({ listing, onDetailsClick, priority = false, o
     ? takeoverMonthlyChf
       ? `${formatChf(takeoverMonthlyChf)} / Monat`
       : "Preis auf Anfrage"
-    : isLeasing
-      ? teaserMonthlyChf
-        ? `${formatChfRappen(teaserMonthlyChf)} / Mt.`
-        : purchasePriceLine ?? "Preis auf Anfrage"
-      : purchasePriceLine ?? "Preis auf Anfrage";
+    : purchasePriceLine ?? "Preis auf Anfrage";
 
-  const secondaryLine =
-    (isLeaseTakeover && purchasePriceLine) || (isLeasing && teaserMonthlyChf && purchasePriceLine)
-      ? `Kaufpreis: ${purchasePriceLine}`
-      : null;
+  const secondaryLine = isLeaseTakeover && purchasePriceLine ? `Kaufpreis: ${purchasePriceLine}` : null;
 
   const formatLocation = (location: string) => {
     if (location.includes(",")) {

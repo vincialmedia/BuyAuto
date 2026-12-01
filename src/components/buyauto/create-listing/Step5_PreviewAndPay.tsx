@@ -104,15 +104,10 @@ type LeaseTakeoverOfferShape = Partial<{
   pickup_canton_code: string;
 }>;
 
+// Leasing terms are read through leasingTermsFromOffer (leasingExample.ts); this
+// shape only covers the fields the summary reads directly.
 type LeasingOfferShape = Partial<{
   enabled: boolean;
-  interest_rate_pct: number;
-  down_payment_pct: number;
-  no_down_payment: boolean;
-  min_term_months: number;
-  max_term_months: number;
-  km_options: number[];
-  residual_pct_adjustment_pp: number;
   lease_takeover_offer: LeaseTakeoverOfferShape;
 }>;
 
@@ -459,13 +454,7 @@ export default function Step5_PreviewAndPay() {
                   ? [
                       { label: "Leasinggesellschaft", value: terms.lessorName },
                       { label: "Effektiver Jahreszins", value: formatPercent(terms.effectiveRatePct) },
-                      {
-                        label: "Laufzeit",
-                        value:
-                          terms.minTermMonths === terms.maxTermMonths
-                            ? `${terms.maxTermMonths} Monate`
-                            : `${terms.minTermMonths}–${terms.maxTermMonths} Monate`,
-                      },
+                      { label: "Laufzeit", value: `${terms.termMonths} Monate` },
                     ]
                   : [{ label: "Leasing", value: "Angaben unvollständig" }];
               })()
