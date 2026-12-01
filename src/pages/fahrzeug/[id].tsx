@@ -18,7 +18,6 @@ import {
 } from "@/services/listingsService";
 import { brandPageForDbBrand } from "@/lib/buyauto/leasingBrands";
 import { indexableBrandPagesFor } from "@/services/brandIndexingService";
-import { estimateTeaserMonthlyRateChf } from "@/lib/buyauto/leasingMath";
 import { ListingDetailV2 } from "@/components/buyauto/detail/ListingDetailV2";
 import { ListingNeighbourLinks } from "@/components/buyauto/detail/ListingNeighbourLinks";
 import { getGaragePublicById } from "@/services/garageService";
@@ -36,7 +35,6 @@ import {
   retiredListingDestination,
 } from "@/services/listingLifecycleService";
 import { BreadcrumbJsonLd } from "@/components/buyauto/Breadcrumbs";
-import { formatChf } from "@/lib/buyauto/format";
 import { safeFreeText, toDealType, track } from "@/lib/analytics";
 import {
   buildVehicleDescription,
@@ -340,34 +338,8 @@ export default function ListingDetailPage({
   const kaufart = kaufartOf(listing);
   const isDirectPurchase = kaufart === "direct_purchase";
 
-  const leasingOffer = (listing as unknown as { leasing_offer?: any; leasingOffer?: any }).leasing_offer ??
-    (listing as unknown as { leasing_offer?: any; leasingOffer?: any }).leasingOffer ??
-    null;
-
   const purchasePriceChf =
     typeof listing.purchasePriceCHF === "number" && listing.purchasePriceCHF > 0 ? listing.purchasePriceCHF : null;
-
-  // "Leasing" teaser (new-leasing financing on a Direktkauf): unchanged handling.
-  const teaserMonthlyChf =
-    isDirectPurchase &&
-    leasingOffer?.enabled === true &&
-    purchasePriceChf
-      ? estimateTeaserMonthlyRateChf({
-          priceChf: purchasePriceChf,
-          year: listing.year,
-          mileageKm: listing.mileageKm,
-          interestRatePct: Number(leasingOffer.interest_rate_pct),
-          residualPctAdjustmentPp: leasingOffer.residual_pct_adjustment_pp ?? 0,
-          termMonths: 60,
-          kmPerYear: 10000,
-          downPaymentPct: 5,
-        })
-      : null;
-
-  const teaserMonthlyLabel =
-    typeof teaserMonthlyChf === "number"
-      ? `Ab ${formatChf(teaserMonthlyChf)} / Monat`
-      : null;
 
   // Prefer the stored title — it carries the decoded trim ("BMW 5 Series 530i
   // xDrive"), which is what long-tail searches match — over bare brand+model.
@@ -528,7 +500,6 @@ export default function ListingDetailPage({
         images={images}
         isOwnerPreview={isOwnerPreview}
         garage={garage}
-        teaserMonthlyLabel={teaserMonthlyLabel}
         purchasePriceChf={purchasePriceChf}
         brandPage={listing.id === initialListing?.id ? brandPage ?? null : null}
         childrenBelowFold={undefined}

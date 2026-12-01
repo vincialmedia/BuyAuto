@@ -342,6 +342,48 @@ export const KKG = {
   },
 } as const;
 
+// ── Leasing offers of garages: Höchstzinssatz and what a leasing ad states ──
+
+/**
+ * Höchstzinssatz for leasing contracts (Art. 11 KKG): Art. 1 Abs. 1 of the
+ * EJPD ordinance, Fassung vom 20.10.2025, in force since 1.1.2026 (AS 2025 698).
+ * It caps the effective annual rate (Art. 9 Abs. 2 lit. b KKG). The garage
+ * offer form does not accept a higher effective rate. Checked 1.12.2026.
+ */
+export const LEASING_MAX_EFFECTIVE_RATE = {
+  pct: 10,
+  source: {
+    title: "Verordnung des EJPD über den Höchstzinssatz für Konsumkredite, SR 221.214.111, Art. 1 Abs. 1",
+    url: "https://www.fedlex.admin.ch/eli/cc/2021/791/de#art_1",
+    stand: "Stand am 1. Januar 2026",
+  },
+} as const;
+
+/**
+ * What an ad for a car lease states, per SECO. The PBV-Wegleitung 2025
+ * («Übersicht über die notwendigen Angaben», Autoleasing) lists Höhe der
+ * Monatsraten, Laufzeit, Barzahlungspreis, effektiver Jahreszins, Fahrleistung
+ * in km/Jahr, Kaution and whether Vollkasko is included, and says these leasing
+ * details (UWG) can't be replaced by a reference to a web page. The brochure
+ * for motor vehicles adds that the example must be real, the financing company
+ * named and the ad has to say that no lease is granted if it leads to
+ * overindebtedness (Art. 3 Abs. 1 Bst. l und n UWG). The notice is verbatim from the
+ * Wegleitung's example ad. Checked 1.12.2026.
+ */
+export const LEASING_AD_RULES = {
+  overindebtednessNotice: "Die Kreditvergabe ist verboten, falls sie zur Überschuldung der Konsumentin oder des Konsumenten führt.",
+  source: {
+    title: "SECO, Preisbekanntgabeverordnung PBV, Wegleitung für die Praxis 2025",
+    url: "https://www.seco.admin.ch/dam/de/sd-web/37az5I4TCZV7/PBV-Brosch%C3%BCren-Wegleitung-SECO-2025-DE.pdf",
+    stand: "2025",
+  },
+  vehicleSource: {
+    title: "SECO, Preisbekanntgabe für Motorfahrzeuge",
+    url: "https://www.seco.admin.ch/dam/de/sd-web/i3XIJQQMce2F/PBV-Brosch%C3%BCren-Motorfahrzeuge-SECO-DE.pdf",
+    stand: "Aktualisierung 07.2021",
+  },
+} as const;
+
 // ── The founder's own takeover (F8) ────────────────────────────────────────
 
 /**

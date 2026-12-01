@@ -1,186 +1,117 @@
-export interface RestwertEstimate {
-  restwertChf: number;
-  residualPct: number;
-  basePct: number;
-  ageAdj: number;
-  kmAdj: number;
-  endKm: number;
-  typicalEndKm: number;
+/**
+ * Leasing math. BuyAuto never invents a leasing figure: the Rechnungsbeispiel
+ * shows the lessor's own numbers as the garage entered them (leasingExample.ts).
+ * This module only checks those numbers and moves the rate when a buyer adds
+ * to the Anzahlung in the calculator.
+ *
+ * Convention, checked against a published lessor example in
+ * scripts/test-leasing-math.ts: the rate is paid at the start of each month,
+ * the effective annual rate is the monthly rate compounded over twelve months,
+ * and the price equals the present value of everything the lessee pays: the
+ * Anzahlung (with the first rate), the monthly rates and the Restwert at the end.
+ */
+
+/** Present value of 1 franc paid after n months: vⁿ = (1 + i)⁻ⁿ. */
+export function discountFactor(monthlyInterestRate: number, termMonths: number): number {
+  if (!Number.isFinite(monthlyInterestRate) || !Number.isFinite(termMonths) || monthlyInterestRate < 0 || termMonths < 0) return NaN;
+  return Math.pow(1 + monthlyInterestRate, -Math.floor(termMonths));
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
+/** Present value of n payments of 1 franc at the start of each month: 1 + v + … + vⁿ⁻¹. */
+export function annuityDueFactor(monthlyInterestRate: number, termMonths: number): number {
+  if (!Number.isFinite(monthlyInterestRate) || !Number.isFinite(termMonths) || monthlyInterestRate < 0 || termMonths < 1) return NaN;
+  const n = Math.floor(termMonths);
+  const i = monthlyInterestRate;
+  if (i === 0) return n;
+  return ((1 - Math.pow(1 + i, -n)) * (1 + i)) / i;
 }
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
+/** Monthly interest rate from the effective annual rate in percent: (1 + eff)^(1/12) − 1. */
+export function monthlyRateFromEffectivePct(effectivePct: number): number {
+  if (!Number.isFinite(effectivePct) || effectivePct <= 0) return 0;
+  return Math.pow(1 + effectivePct / 100, 1 / 12) - 1;
 }
 
-function interpolateBaseResidualPct(termMonths: number): number {
-  const points: Array<{ m: number; p: number }> = [
-    { m: 24, p: 0.62 },
-    { m: 36, p: 0.55 },
-    { m: 48, p: 0.48 },
-    { m: 60, p: 0.42 },
-  ];
-
-  const clamped = clamp(termMonths, points[0].m, points[points.length - 1].m);
-
-  for (let i = 0; i < points.length - 1; i++) {
-    const a = points[i];
-    const b = points[i + 1];
-    if (clamped >= a.m && clamped <= b.m) {
-      const t = (clamped - a.m) / (b.m - a.m);
-      return lerp(a.p, b.p, t);
-    }
-  }
-
-  return points[points.length - 1].p;
+/** Effective annual rate in percent from a monthly interest rate: (1 + i)¹² − 1. */
+export function effectivePctFromMonthlyRate(monthlyInterestRate: number): number {
+  if (!Number.isFinite(monthlyInterestRate) || monthlyInterestRate < 0) return NaN;
+  return (Math.pow(1 + monthlyInterestRate, 12) - 1) * 100;
 }
 
-export function estimateRestwert(args: {
+/** Effective annual rate in percent from a nominal annual rate in percent, compounded monthly. */
+export function effectivePctFromNominalPct(nominalPct: number): number {
+  if (!Number.isFinite(nominalPct) || nominalPct <= 0) return 0;
+  return effectivePctFromMonthlyRate(nominalPct / 1200);
+}
+
+/**
+ * Monthly leasing rate, paid at the start of each month:
+ *
+ *   rate = (P − A − R·vⁿ) ÷ äₙ,   äₙ = 1 + v + … + vⁿ⁻¹,   v = 1 ÷ (1 + i)
+ *
+ * P price, A Anzahlung (paid together with the first rate), R Restwert,
+ * n months, i monthly interest rate. With i = 0 the rate is (P − A − R) ÷ n.
+ * Returns 0 when nothing is left to finance and NaN for invalid input.
+ */
+export function leasingRateInAdvance(args: {
   priceChf: number;
-  year: number;
-  mileageKm: number;
-  termMonths: number;
-  kmPerYear: number;
-  currentYear: number;
-}): RestwertEstimate {
-  const { priceChf, year, mileageKm, termMonths, kmPerYear, currentYear } = args;
-
-  const safePrice = Number.isFinite(priceChf) ? priceChf : 0;
-  const safeYear = Number.isFinite(year) ? year : currentYear;
-  const safeMileage = Number.isFinite(mileageKm) ? Math.max(0, mileageKm) : 0;
-  const safeTermMonths = Number.isFinite(termMonths) ? Math.max(1, Math.floor(termMonths)) : 60;
-  const safeKmPerYear = Number.isFinite(kmPerYear) ? Math.max(0, kmPerYear) : 15000;
-
-  const ageYears = Math.max(0, currentYear - safeYear);
-  const basePct = interpolateBaseResidualPct(safeTermMonths);
-
-  const ageAdj = clamp(0.03 - 0.02 * ageYears, -0.15, 0.03);
-
-  const endKm = safeMileage + safeKmPerYear * (safeTermMonths / 12);
-  const typicalEndKm = safeMileage + 15000 * (safeTermMonths / 12);
-  const deltaKm = endKm - typicalEndKm;
-  const kmAdj = clamp(-deltaKm / 100000, -0.08, 0.04);
-
-  const residualPct = clamp(basePct + ageAdj + kmAdj, 0.15, 0.7);
-  const restwertChf = Math.round(safePrice * residualPct);
-
-  return {
-    restwertChf,
-    residualPct,
-    basePct,
-    ageAdj,
-    kmAdj,
-    endKm,
-    typicalEndKm,
-  };
-}
-
-export interface LeasingRateEstimate {
-  restwertChf: number;
-  residualPct: number;
   downPaymentChf: number;
-  monthlyAmort: number;
-  monthlyInterest: number;
-  monthlyRateChf: number;
-}
-
-export function estimateMonthlyLeasingRate(args: {
-  priceChf: number;
-  interestRatePct: number;
-  downPaymentPct: number;
+  residualChf: number;
   termMonths: number;
-  restwertChf: number;
-}): LeasingRateEstimate {
-  const { priceChf, interestRatePct, downPaymentPct, termMonths, restwertChf } = args;
+  monthlyInterestRate: number;
+}): number {
+  const { priceChf, downPaymentChf, residualChf, termMonths, monthlyInterestRate } = args;
+  if (![priceChf, downPaymentChf, residualChf, termMonths, monthlyInterestRate].every(Number.isFinite)) return NaN;
+  if (priceChf <= 0 || downPaymentChf < 0 || residualChf < 0 || termMonths < 1 || monthlyInterestRate < 0) return NaN;
 
-  const safePrice = Number.isFinite(priceChf) ? Math.max(0, priceChf) : 0;
-  const safeRestwert = Number.isFinite(restwertChf) ? Math.max(0, restwertChf) : 0;
+  const n = Math.floor(termMonths);
+  const financed = priceChf - downPaymentChf - residualChf * discountFactor(monthlyInterestRate, n);
+  if (financed <= 0) return 0;
 
-  const months = Number.isFinite(termMonths) ? Math.max(1, Math.floor(termMonths)) : 60;
-
-  const safeInterestRatePct = Number.isFinite(interestRatePct) ? Math.max(0, interestRatePct) : 0;
-  const safeDownPaymentPct = Number.isFinite(downPaymentPct) ? downPaymentPct : 0;
-
-  const downPaymentChf = safePrice * (safeDownPaymentPct / 100);
-
-  const principalRaw = safePrice - downPaymentChf - safeRestwert;
-  const principal = Number.isFinite(principalRaw) ? Math.max(0, principalRaw) : 0;
-  const monthlyAmort = principal / months;
-
-  const interestBase = (safePrice - downPaymentChf + safeRestwert) / 2;
-  const monthlyInterestRaw = interestBase * (safeInterestRatePct / 100) / 12;
-  const monthlyInterest = Number.isFinite(monthlyInterestRaw) ? Math.max(0, monthlyInterestRaw) : 0;
-
-  const monthlyRateRaw = monthlyAmort + monthlyInterest;
-  const monthlyRateChf = Number.isFinite(monthlyRateRaw) ? Math.max(0, monthlyRateRaw) : 0;
-
-  return {
-    restwertChf: safeRestwert,
-    residualPct: safePrice > 0 ? safeRestwert / safePrice : 0,
-    downPaymentChf,
-    monthlyAmort,
-    monthlyInterest,
-    monthlyRateChf,
-  };
+  return financed / annuityDueFactor(monthlyInterestRate, n);
 }
 
-export function estimateTeaserMonthlyRateChf(args: {
+/**
+ * The monthly interest rate a lessor's example implies: the rate at which the
+ * first payment (at signing), the further n − 1 monthly rates and the Restwert
+ * after n months are worth exactly the price today. Null when the payments add
+ * up to less than the price (no positive rate fits) or only an absurd rate fits.
+ *
+ * paymentsInAdvance false reads the same payments one month later each (paid at
+ * the end of every month). That gives the lowest rate the figures can stand for,
+ * for a lessor who calculates that way.
+ */
+export function impliedMonthlyRate(args: {
   priceChf: number;
-  year: number;
-  mileageKm: number;
-  interestRatePct: number;
-  residualPctAdjustmentPp?: number | null;
-  currentYear?: number;
-  termMonths?: number;
-  kmPerYear?: number;
-  downPaymentPct?: number;
+  firstPaymentChf: number;
+  monthlyRateChf: number;
+  residualChf: number;
+  termMonths: number;
+  /** Payments at the start of each month (the convention above, default) or at the end. */
+  paymentsInAdvance?: boolean;
 }): number | null {
-  const {
-    priceChf,
-    year,
-    mileageKm,
-    interestRatePct,
-    residualPctAdjustmentPp,
-    currentYear,
-    termMonths = 60,
-    kmPerYear = 10000,
-    downPaymentPct = 5,
-  } = args;
+  const { priceChf, firstPaymentChf, monthlyRateChf, residualChf, termMonths } = args;
+  if (![priceChf, firstPaymentChf, monthlyRateChf, residualChf, termMonths].every(Number.isFinite)) return null;
+  if (priceChf <= 0 || firstPaymentChf <= 0 || monthlyRateChf <= 0 || residualChf < 0 || termMonths < 1) return null;
 
-  if (!Number.isFinite(priceChf) || priceChf <= 0) return null;
-  if (!Number.isFinite(year) || year <= 0) return null;
-  if (!Number.isFinite(mileageKm) || mileageKm < 0) return null;
-  if (!Number.isFinite(interestRatePct) || interestRatePct <= 0) return null;
+  const n = Math.floor(termMonths);
+  const inAdvance = args.paymentsInAdvance !== false;
+  const presentValue = (i: number) => {
+    const payments = firstPaymentChf + monthlyRateChf * (annuityDueFactor(i, n) - 1);
+    return (inAdvance ? payments : payments / (1 + i)) + residualChf * discountFactor(i, n);
+  };
 
-  const yearNow = currentYear ?? new Date().getUTCFullYear();
+  if (presentValue(0) < priceChf) return null;
+  if (presentValue(0) === priceChf) return 0;
 
-  const restwert = estimateRestwert({
-    priceChf,
-    year,
-    mileageKm,
-    termMonths,
-    kmPerYear,
-    currentYear: yearNow,
-  });
-
-  const rawResidualAdj = Number(residualPctAdjustmentPp ?? 0);
-  const residualAdjPp = Number.isFinite(rawResidualAdj) ? clamp(rawResidualAdj, -50, 50) : 0;
-
-  const adjustedResidualPct = clamp(restwert.residualPct + residualAdjPp / 100, 0.15, 0.7);
-  const adjustedRestwertChf = Math.round(priceChf * adjustedResidualPct);
-
-  const rate = estimateMonthlyLeasingRate({
-    priceChf,
-    interestRatePct,
-    downPaymentPct,
-    termMonths,
-    restwertChf: adjustedRestwertChf,
-  });
-
-  if (!Number.isFinite(rate.monthlyRateChf) || rate.monthlyRateChf <= 0) return null;
-
-  return Math.round(rate.monthlyRateChf);
+  // presentValue falls as the rate rises; 5 % a month is far beyond any lawful lease.
+  let low = 0;
+  let high = 0.05;
+  if (presentValue(high) > priceChf) return null;
+  for (let step = 0; step < 100; step++) {
+    const mid = (low + high) / 2;
+    if (presentValue(mid) > priceChf) low = mid;
+    else high = mid;
+  }
+  return (low + high) / 2;
 }

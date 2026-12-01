@@ -1,29 +1,37 @@
 import { useMemo } from "react";
 import type { FieldErrors, UseFormRegister, UseFormSetValue } from "react-hook-form";
+import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
 
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 
-import { estimateRestwert } from "@/lib/buyauto/leasingMath";
+import { LeasingCard } from "@/components/buyauto/detail/LeasingCalculator";
+import { formatChf, formatPercent, parseSwissNumber } from "@/lib/buyauto/format";
+import {
+  LESSOR_NAME_MAX_LENGTH,
+  VOLLKASKO_LABEL,
+  VOLLKASKO_OPTIONS,
+  leasingRateCheck,
+  leasingTermsFromOffer,
+} from "@/lib/buyauto/leasingExample";
 
+/** The leasing fields of the offer form; the values come straight from the lessor's offer. */
 export interface GarageLeasingOfferFormValues {
   leasing_enabled: boolean;
+  lessor_name?: string;
   interest_rate_pct?: number;
-  down_payment_pct?: number;
-  no_down_payment: boolean;
-  min_term_months?: number;
-  max_term_months?: number;
-  residual_pct_adjustment_pp?: number;
-}
-
-export interface ListingInputsForRestwert {
-  year: number | null;
-  mileageKm: number | null;
-}
-
-function formatChf(amountChf: number): string {
-  return new Intl.NumberFormat("de-CH", { maximumFractionDigits: 0 }).format(Math.round(amountChf));
+  leasing_term_months?: number;
+  leasing_km_per_year?: number;
+  leasing_monthly_rate_chf?: number;
+  leasing_first_rate_chf?: number;
+  leasing_residual_chf?: number;
+  leasing_deposit_chf?: number;
+  leasing_vollkasko?: string;
+  /** Form only: the garage confirms the figures are the lessor's for this price. */
+  leasing_confirmed: boolean;
 }
 
 export interface GarageLeasingOfferSectionProps<T extends GarageLeasingOfferFormValues> {
@@ -32,193 +40,225 @@ export interface GarageLeasingOfferSectionProps<T extends GarageLeasingOfferForm
   errors: FieldErrors<T>;
 
   hasMounted: boolean;
-
   leasingEnabled: boolean;
-  noDownPayment: boolean;
 
   purchasePriceChf: number;
-  listingInputs: ListingInputsForRestwert;
-  residualAdjustmentPp: number;
+
+  /** The offer as the form holds it right now, for the preview and the figures check. */
+  previewOffer: unknown;
+  vollkasko: string | undefined;
+  confirmed: boolean;
+}
+
+const inputClass =
+  "bg-white border border-neutral-200/40 hover:border-neutral-300 focus:border-red-500 transition-colors shadow-sm";
+
+function FieldError({ error }: { error: unknown }) {
+  const message = (error as { message?: unknown } | undefined)?.message;
+  return typeof message === "string" ? <p className="text-sm text-red-500 font-light">{message}</p> : null;
+}
+
+/**
+ * A number field that takes the figures the way a lessor's offer prints them
+ * ("3'336.12", "CHF 13'455", "3,99 %"): a text input, read with parseSwissNumber.
+ * An empty or unreadable field is NaN, which the form treats as not filled in.
+ * CHF goes in front (as in the takeover fields), other units behind.
+ */
+function NumberField(props: {
+  id: string;
+  label: string;
+  hint?: string;
+  register: UseFormRegister<any>;
+  error: unknown;
+  prefix?: string;
+  suffix?: string;
+}) {
+  const { id, label, hint, register, error, prefix, suffix } = props;
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id} className="text-sm font-medium text-neutral-700">
+        {label}
+      </Label>
+      <div className="relative">
+        {prefix ? (
+          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-neutral-500 font-medium">{prefix}</span>
+        ) : null}
+        <Input
+          id={id}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          {...register(id, { setValueAs: parseSwissNumber })}
+          className={cn(inputClass, prefix && "pl-12", suffix && "pr-24")}
+        />
+        {suffix ? (
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-neutral-500">{suffix}</span>
+        ) : null}
+      </div>
+      {hint ? <p className="text-xs text-neutral-500">{hint}</p> : null}
+      <FieldError error={error} />
+    </div>
+  );
 }
 
 export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues>(props: GarageLeasingOfferSectionProps<T>) {
-  const {
-    register,
-    setValue,
-    errors,
-    hasMounted,
-    leasingEnabled,
-    purchasePriceChf,
-    listingInputs,
-    residualAdjustmentPp,
-  } = props;
+  const { register, setValue, errors, hasMounted, leasingEnabled, purchasePriceChf, previewOffer, vollkasko, confirmed } = props;
 
-  const exampleRestwert = useMemo(() => {
-    if (!hasMounted) return null;
-    if (!leasingEnabled) return null;
+  const anyErrors = errors as Record<string, unknown>;
+  const anyRegister = register as unknown as UseFormRegister<any>;
 
-    if (!purchasePriceChf || purchasePriceChf <= 0) return null;
-    if (!listingInputs.year || listingInputs.mileageKm === null) return null;
-
-    const base = estimateRestwert({
-      priceChf: purchasePriceChf,
-      year: listingInputs.year,
-      mileageKm: listingInputs.mileageKm,
-      termMonths: 48,
-      kmPerYear: 10000,
-      currentYear: new Date().getFullYear(),
-    });
-
-    const adjustedPct = Math.max(0.15, Math.min(0.7, base.residualPct + residualAdjustmentPp / 100));
-    const adjustedChf = Math.round(purchasePriceChf * adjustedPct);
-
-    return {
-      base,
-      adjustedPct,
-      adjustedChf,
-    };
-  }, [hasMounted, leasingEnabled, listingInputs, purchasePriceChf, residualAdjustmentPp]);
+  const terms = useMemo(
+    () => (hasMounted && leasingEnabled ? leasingTermsFromOffer(previewOffer) : null),
+    [hasMounted, leasingEnabled, previewOffer]
+  );
+  // A rate below what the figures imply is a field error; above them, only this note.
+  const rateCheck = useMemo(() => (terms ? leasingRateCheck(terms) : null), [terms]);
+  const rateNote =
+    terms && rateCheck && !rateCheck.fits && !rateCheck.fitsInArrears
+      ? rateCheck.impliedPct !== null
+        ? `Kontrolle: Die Beträge ergeben ${formatPercent(rateCheck.impliedPct)} Zins, eingetragen sind ${formatPercent(terms.effectiveRatePct)}. Steht der Zins so in der Offerte, lass ihn so. Sonst prüf die 1. grosse Rate und die Beträge.`
+        : "Kontrolle: Zu diesen Beträgen passt kein Zins. Steht der Zins so in der Offerte, lass ihn so. Sonst prüf die 1. grosse Rate und die Beträge."
+      : null;
 
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-neutral-200/60 p-6">
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-neutral-900">Leasing anbieten</p>
-          <p className="text-sm text-neutral-600">Wenn aktiv, sehen Käufer einen Leasingrechner auf der Detailseite.</p>
-          <p className="mt-1 text-xs text-neutral-500">Tipp: Nach dem Aktivieren kannst du den Restwert optional um ±20pp korrigieren.</p>
+          <p className="text-sm text-neutral-600">Mit dem Rechnungsbeispiel aus der Offerte deiner Leasinggesellschaft.</p>
         </div>
-        <Switch checked={leasingEnabled} onCheckedChange={(checked) => setValue("leasing_enabled" as any, checked as any)} />
+        <Switch
+          checked={leasingEnabled}
+          onCheckedChange={(checked) => setValue("leasing_enabled" as any, checked as any)}
+          aria-label="Leasing anbieten"
+        />
       </div>
 
       {leasingEnabled && (
-        <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="space-y-2">
-            <Label htmlFor="interest_rate_pct" className="text-sm font-medium text-neutral-700">
-              Leasingzins (%) *
-            </Label>
-            <Input
-              id="interest_rate_pct"
-              type="number"
-              step="0.1"
-              {...register("interest_rate_pct" as any, { valueAsNumber: true })}
-              className="bg-white border border-neutral-200/40 hover:border-neutral-300 focus:border-red-500 transition-colors shadow-sm"
-            />
-            {(errors as any)?.interest_rate_pct && <p className="text-sm text-red-500 font-light">{(errors as any).interest_rate_pct.message}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="down_payment_pct" className="text-sm font-medium text-neutral-700">
-              Mindestanzahlung (%) *
-            </Label>
-            <Input
-              id="down_payment_pct"
-              type="number"
-              step="1"
-              min="0"
-              max="40"
-              {...register("down_payment_pct" as any, { valueAsNumber: true })}
-              className="bg-white border border-neutral-200/40 hover:border-neutral-300 focus:border-red-500 transition-colors shadow-sm"
-            />
-            <p className="text-xs text-neutral-500">
-              Empfohlen: 0% (0% = keine Mindestanzahlung. Käufer können optional mehr anzahlen.)
-            </p>
-            {(errors as any)?.down_payment_pct && <p className="text-sm text-red-500 font-light">{(errors as any).down_payment_pct.message}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="min_term_months" className="text-sm font-medium text-neutral-700">
-              Mindestlaufzeit (Monate) *
-            </Label>
-            <Input
-              id="min_term_months"
-              type="number"
-              step="1"
-              {...register("min_term_months" as any, { valueAsNumber: true })}
-              className="bg-white border border-neutral-200/40 hover:border-neutral-300 focus:border-red-500 transition-colors shadow-sm"
-            />
-            {(errors as any)?.min_term_months && <p className="text-sm text-red-500 font-light">{(errors as any).min_term_months.message}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="max_term_months" className="text-sm font-medium text-neutral-700">
-              Maximallaufzeit (Monate) *
-            </Label>
-            <Input
-              id="max_term_months"
-              type="number"
-              step="1"
-              {...register("max_term_months" as any, { valueAsNumber: true })}
-              className="bg-white border border-neutral-200/40 hover:border-neutral-300 focus:border-red-500 transition-colors shadow-sm"
-            />
-            {(errors as any)?.max_term_months && <p className="text-sm text-red-500 font-light">{(errors as any).max_term_months.message}</p>}
-          </div>
-
-          <div className="rounded-2xl border border-neutral-200 bg-white p-4 md:p-6 space-y-4 md:col-span-2">
-            <div className="space-y-1">
-              <h3 className="text-base font-medium text-neutral-900">Restwertkorrektur</h3>
-              <p className="text-sm text-neutral-600">Optional. Passt die automatische Restwert-Schätzung an (z.B. +3 = +3 Prozentpunkte).</p>
-            </div>
-
+        <div className="mt-6 space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-5">
             <div className="space-y-2">
-              <Label htmlFor="residual_pct_adjustment_pp" className="text-sm font-medium text-neutral-700">
-                Restwertkorrektur (± Prozentpunkte)
+              <Label htmlFor="lessor_name" className="text-sm font-medium text-neutral-700">
+                Leasinggesellschaft *
               </Label>
               <Input
-                id="residual_pct_adjustment_pp"
-                type="number"
-                step="1"
-                min="-20"
-                max="20"
-                {...register("residual_pct_adjustment_pp" as any, { valueAsNumber: true })}
-                className="bg-white border border-neutral-200/40 hover:border-neutral-300 focus:border-red-500 transition-colors shadow-sm"
+                id="lessor_name"
+                type="text"
+                maxLength={LESSOR_NAME_MAX_LENGTH}
+                autoComplete="organization"
+                {...register("lessor_name" as any)}
+                className={inputClass}
               />
-              {(errors as any)?.residual_pct_adjustment_pp && (
-                <p className="text-sm text-red-500 font-light">{(errors as any).residual_pct_adjustment_pp.message}</p>
-              )}
+              <FieldError error={anyErrors.lessor_name} />
+            </div>
+
+            <NumberField
+              id="interest_rate_pct"
+              label="Effektiver Jahreszins *"
+              suffix="%"
+              register={anyRegister}
+              error={anyErrors.interest_rate_pct}
+            />
+            <NumberField
+              id="leasing_term_months"
+              label="Laufzeit *"
+              suffix="Monate"
+              register={anyRegister}
+              error={anyErrors.leasing_term_months}
+            />
+            <NumberField
+              id="leasing_km_per_year"
+              label="Fahrleistung *"
+              suffix="km pro Jahr"
+              register={anyRegister}
+              error={anyErrors.leasing_km_per_year}
+            />
+            <NumberField
+              id="leasing_monthly_rate_chf"
+              label="Leasingrate pro Monat *"
+              prefix="CHF"
+              register={anyRegister}
+              error={anyErrors.leasing_monthly_rate_chf}
+            />
+            <NumberField
+              id="leasing_first_rate_chf"
+              label="1. grosse Rate (optional)"
+              hint="Inkl. 1. Monatsrate und Sonderzahlung"
+              prefix="CHF"
+              register={anyRegister}
+              error={anyErrors.leasing_first_rate_chf}
+            />
+            <NumberField
+              id="leasing_residual_chf"
+              label="Restwert *"
+              prefix="CHF"
+              register={anyRegister}
+              error={anyErrors.leasing_residual_chf}
+            />
+            <NumberField
+              id="leasing_deposit_chf"
+              label="Kaution *"
+              prefix="CHF"
+              register={anyRegister}
+              error={anyErrors.leasing_deposit_chf}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label id="leasing_vollkasko_label" className="text-sm font-medium text-neutral-700">
+              Vollkasko *
+            </Label>
+            <RadioGroupPrimitive.Root
+              aria-labelledby="leasing_vollkasko_label"
+              value={vollkasko ?? ""}
+              onValueChange={(value) =>
+                setValue("leasing_vollkasko" as any, value as any, { shouldDirty: true, shouldValidate: true })
+              }
+              className="flex flex-wrap gap-2"
+            >
+              {VOLLKASKO_OPTIONS.map((option) => (
+                <RadioGroupPrimitive.Item
+                  key={option}
+                  value={option}
+                  className="rounded-full border border-neutral-200 bg-white px-4 py-2 text-sm font-medium text-neutral-700 shadow-sm transition-colors hover:border-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 data-[state=checked]:border-red-500 data-[state=checked]:bg-red-50 data-[state=checked]:text-red-700"
+                >
+                  {VOLLKASKO_LABEL[option]}
+                </RadioGroupPrimitive.Item>
+              ))}
+            </RadioGroupPrimitive.Root>
+            <FieldError error={anyErrors.leasing_vollkasko} />
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Checkbox
+              id="leasing_confirmed"
+              checked={confirmed}
+              onCheckedChange={(checked) =>
+                setValue("leasing_confirmed" as any, (checked === true) as any, { shouldDirty: true, shouldValidate: true })
+              }
+              className="mt-0.5"
+            />
+            <div className="space-y-1">
+              <Label htmlFor="leasing_confirmed" className="text-sm font-medium text-neutral-700">
+                Die Werte stammen aus der Offerte für {purchasePriceChf > 0 ? formatChf(purchasePriceChf) : "diesen Preis"}. *
+              </Label>
+              <FieldError error={anyErrors.leasing_confirmed} />
             </div>
           </div>
 
-          <div className="md:col-span-2 rounded-2xl border border-red-200/60 bg-gradient-to-br from-red-50/50 via-white to-white p-5 shadow-sm">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-sm font-semibold text-neutral-900">Geschätzter Restwert</p>
-                <p className="mt-0.5 text-xs text-neutral-600">Beispiel: 48 Monate, 10’000 km/Jahr</p>
-              </div>
-              {residualAdjustmentPp !== 0 && (
-                <span className="inline-flex items-center rounded-full bg-red-600/10 px-2.5 py-1 text-xs font-medium text-red-700">
-                  Vom Anbieter angepasst ({residualAdjustmentPp > 0 ? "+" : ""}{residualAdjustmentPp}pp)
-                </span>
-              )}
-            </div>
+          {rateNote && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{rateNote}</p>
+          )}
 
-            <div className="mt-3">
-              {exampleRestwert ? (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <p className="text-sm text-neutral-600">Automatisch geschätzt</p>
-                    <p className="text-lg font-semibold text-neutral-900">CHF {formatChf(exampleRestwert.base.restwertChf)}.–</p>
-                    <p className="text-sm text-neutral-600">ca. {Math.round(exampleRestwert.base.residualPct * 100)}%</p>
-                  </div>
-
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <p className="text-sm text-neutral-600">Nach Korrektur</p>
-                    <p className="text-xl font-semibold text-neutral-900">CHF {formatChf(exampleRestwert.adjustedChf)}.–</p>
-                    <p className="text-sm text-neutral-600">ca. {Math.round(exampleRestwert.adjustedPct * 100)}%</p>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-sm text-neutral-500">—</p>
-              )}
-            </div>
-
-            <div className="mt-3 space-y-1">
-              <p className="text-xs text-neutral-500">Automatische Schätzung basiert auf Kaufpreis, Fahrzeugalter, Kilometerstand, Laufzeit und KM/Jahr.</p>
-              <p className="text-xs text-neutral-500">Unverbindliche Richtofferte. Finale Rate hängt von Bonität, Leasingpartner und Fahrzeugbewertung ab.</p>
-            </div>
-          </div>
-
-          <div className="md:col-span-2">
-            <p className="text-xs text-neutral-500">KM/Jahr Optionen werden in V1 automatisch auf 10’000 / 15’000 / 20’000 / 25’000 gesetzt (sofern nicht anders konfiguriert).</p>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Vorschau für Käufer</p>
+            {terms ? (
+              <LeasingCard terms={terms} className="rounded-2xl bg-neutral-50/60" />
+            ) : (
+              <p className="rounded-2xl border border-dashed border-neutral-200 px-4 py-6 text-center text-sm text-neutral-500">
+                Erscheint, sobald alle Werte ausgefüllt sind.
+              </p>
+            )}
           </div>
         </div>
       )}

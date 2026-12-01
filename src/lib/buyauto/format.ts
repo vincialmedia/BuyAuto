@@ -34,6 +34,14 @@ export function formatChfRange(min: number, max: number): string {
   return `CHF ${formatSwissInt(min)}–${formatSwissInt(max)}`;
 }
 
+/**
+ * 3.9 -> "3.90 %", (10, 0) -> "10 %". Point as the decimal separator, as in
+ * Swiss German; a no-break space keeps the number and the sign on one line.
+ */
+export function formatPercent(value: number, decimals = 2): string {
+  return `${value.toFixed(decimals)}\u00a0%`;
+}
+
 /** German count noun: 1 -> singular, everything else -> plural. */
 export function pluralize(count: number, singular: string, plural: string): string {
   return count === 1 ? singular : plural;
@@ -42,4 +50,24 @@ export function pluralize(count: number, singular: string, plural: string): stri
 /** "1 Angebot" / "2 Angebote". */
 export function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${pluralize(count, singular, plural)}`;
+}
+
+/**
+ * A number typed or pasted the Swiss way, as in a lessor's offer: "3'336.12",
+ * "CHF 3’336.12", "10 000 km", "3,99 %", "500.–". NaN when it holds no number.
+ * With both "." and "," the last one is the decimal separator.
+ */
+export function parseSwissNumber(value: unknown): number {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string") return NaN;
+  let s = value
+    .replace(/chf|fr\.|km|%/gi, "")
+    .replace(/[\s  '’‘`´]/g, "")
+    .replace(/\.?[–—-]+$/, "");
+  const lastDot = s.lastIndexOf(".");
+  const lastComma = s.lastIndexOf(",");
+  if (lastComma > lastDot) s = s.replace(/\./g, "").replace(",", ".");
+  else if (lastComma !== -1) s = s.replace(/,/g, "");
+  if (s === "" || !/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return NaN;
+  return Number(s);
 }

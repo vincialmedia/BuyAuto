@@ -4,7 +4,6 @@ import { Listing } from "@/lib/buyauto/types";
 import { Star, MapPin, Gauge, Fuel, Settings } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { estimateTeaserMonthlyRateChf } from "@/lib/buyauto/leasingMath";
 import { hasNewLeasingFinancing, KAUFART_LABEL, kaufartOf } from "@/lib/buyauto/kaufart";
 import { formatChf, formatSwissInt } from "@/lib/buyauto/format";
 import { buildListingHref } from "@/lib/buyauto/listingUrl";
@@ -48,38 +47,12 @@ export function ModernListingCard({ listing, onDetailsClick, priority = false, o
   const purchasePriceChf =
     typeof listing.purchasePriceCHF === "number" && listing.purchasePriceCHF > 0 ? listing.purchasePriceCHF : null;
 
-  const leasingOffer = listing.leasing_offer ?? null;
-
-  // "Ab CHF …" must be the cheapest rate the calculator on the detail page can
-  // actually reproduce: the offer's LONGEST term (monthly amortization falls
-  // with term) and its smallest km package — not a hardcoded 60/10'000.
-  const teaserTermMonths = (() => {
-    const min = Math.max(1, Math.floor(Number(leasingOffer?.min_term_months)) || 1);
-    const max = Math.max(min, Math.floor(Number(leasingOffer?.max_term_months)) || 60);
-    return Math.min(max, 120);
-  })();
-  const teaserKmPerYear =
-    Array.isArray(leasingOffer?.km_options) && leasingOffer.km_options.length > 0
-      ? Math.min(...leasingOffer.km_options.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v > 0))
-      : 10000;
-
-  // "Leasing" = a Direktkauf with a new-leasing financing offer; it keeps its
-  // current handling (blue chip + "Ab CHF … / Monat" teaser).
+  // "Leasing" = a Direktkauf with a new-leasing financing offer: blue chip, and
+  // the Kaufpreis like any Direktkauf. A leasing rate must stand next to all of
+  // its details (Barzahlungspreis, Laufzeit, effektiver Jahreszins, Kaution,
+  // Leasinggesellschaft …; SECO: they can't be moved to a linked page), so the
+  // rate and its Rechnungsbeispiel live on the listing page only.
   const isLeasing = !isLeaseTakeover && hasNewLeasingFinancing(listing);
-
-  const teaserMonthlyChf =
-    isLeasing && leasingOffer?.enabled === true && purchasePriceChf
-      ? estimateTeaserMonthlyRateChf({
-          priceChf: purchasePriceChf,
-          year: listing.year,
-          mileageKm: listing.mileageKm,
-          interestRatePct: Number(leasingOffer.interest_rate_pct),
-          residualPctAdjustmentPp: leasingOffer.residual_pct_adjustment_pp ?? 0,
-          termMonths: teaserTermMonths,
-          kmPerYear: Number.isFinite(teaserKmPerYear) ? teaserKmPerYear : 10000,
-          downPaymentPct: 5,
-        })
-      : null;
 
   const dealLabel = isLeaseTakeover ? KAUFART_LABEL.lease_takeover : isLeasing ? "Leasing" : KAUFART_LABEL.direct_purchase;
   const dealChipClass = isLeaseTakeover
@@ -94,21 +67,14 @@ export function ModernListingCard({ listing, onDetailsClick, priority = false, o
   const purchasePriceLine = purchasePriceChf ? formatChf(purchasePriceChf) : null;
 
   // Leasingübernahme leads with the monthly rate; a purchase price is only the
-  // secondary "Kaufpreis" line. Leasing leads with its teaser. Direktkauf shows the price.
+  // secondary "Kaufpreis" line. Direktkauf, with or without Leasing, shows the price.
   const primaryLine = isLeaseTakeover
     ? takeoverMonthlyChf
       ? `${formatChf(takeoverMonthlyChf)} / Monat`
       : "Preis auf Anfrage"
-    : isLeasing
-      ? teaserMonthlyChf
-        ? `Ab ${formatChf(teaserMonthlyChf)} / Monat`
-        : purchasePriceLine ?? "Preis auf Anfrage"
-      : purchasePriceLine ?? "Preis auf Anfrage";
+    : purchasePriceLine ?? "Preis auf Anfrage";
 
-  const secondaryLine =
-    (isLeaseTakeover && purchasePriceLine) || (isLeasing && teaserMonthlyChf && purchasePriceLine)
-      ? `Kaufpreis: ${purchasePriceLine}`
-      : null;
+  const secondaryLine = isLeaseTakeover && purchasePriceLine ? `Kaufpreis: ${purchasePriceLine}` : null;
 
   const formatLocation = (location: string) => {
     if (location.includes(",")) {
