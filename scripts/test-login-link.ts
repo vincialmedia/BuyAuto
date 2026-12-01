@@ -14,12 +14,12 @@ import { buildUserEmail, readSignupSource, welcomeButton } from "../supabase/fun
 import { resolveAuthNext } from "../src/lib/buyauto/authRedirect";
 
 const SITE = "https://www.buyauto.ch";
-const USER = { id: "user-1", email: "Seller@Example.test" };
+const USER = { id: "user-1", email: "Seller@Example.test", email_confirmed_at: "2030-01-01T00:00:00Z" };
 const HASH = "0f".repeat(28);
 const PATH = "/dashboard/messages/conv-1";
 
 type FakeOptions = {
-  user?: { id: string; email: string | null } | null;
+  user?: { id: string; email: string | null; email_confirmed_at?: string | null } | null;
   userError?: unknown;
   linkError?: unknown;
   linkThrows?: boolean;
@@ -113,6 +113,14 @@ async function main() {
     assert.ok(elapsed < 300, `fell back after ${elapsed} ms`);
   }
   assert.equal(LOGIN_LINK_TIMEOUT_MS, 3000);
+
+  // Never for an unconfirmed account: Supabase would treat the link as the confirmation and drop the
+  // password set at sign-up. generateLink isn't even called.
+  for (const email_confirmed_at of [null, undefined, ""]) {
+    const { admin, calls } = fakeAdmin({ user: { id: USER.id, email: USER.email, email_confirmed_at } });
+    assert.equal(await build(admin), `${SITE}${PATH}`, String(email_confirmed_at));
+    assert.equal(calls.generateLink.length, 0);
+  }
 
   // Never for another recipient (a garage contact address, a profile email that differs).
   {

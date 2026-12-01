@@ -34,7 +34,7 @@ declare global {
  * and keeps it in memory only. No page view, log line, Referer or history
  * entry carries the token after this. Idempotent (a second run finds no query).
  */
-const TAKE_LINK_QUERY_SCRIPT = `(function(){try{var l=window.location;if(l.pathname!=="/auth/confirm"||!l.search)return;window.__buyautoEmailLink=l.search;window.history.replaceState(window.history.state,"",l.pathname);}catch(e){}})();`;
+const TAKE_LINK_QUERY_SCRIPT = `(function(){try{var l=window.location;if(!/\\/auth\\/confirm\\/?$/.test(l.pathname)||!l.search)return;window.__buyautoEmailLink=l.search;window.history.replaceState(null,"",l.pathname);}catch(e){}})();`;
 
 const LINK_TYPES: ReadonlySet<string> = new Set<EmailLinkType>(["email", "signup", "magiclink", "recovery"]);
 // Supabase's hashed token: hex, "pkce_"-prefixed when the project uses PKCE.
@@ -43,13 +43,17 @@ const TOKEN_HASH_RE = /^[A-Za-z0-9_-]{8,256}$/;
 type Link = { tokenHash: string | null; type: EmailLinkType | null; target: string };
 type View = "verifying" | "switch-back" | "retry";
 
-/** The link's query, read once: from the inline script, else from the address bar (stripped right away). */
+/**
+ * The link's query, read once: from the inline script, else (the script did
+ * not run, e.g. after a client-side navigation here) from the address bar,
+ * stripped right away together with the router state that holds it.
+ */
 function takeLinkQuery(): string {
   let query = window.__buyautoEmailLink ?? "";
   delete window.__buyautoEmailLink;
   if (window.location.search) {
     if (!query) query = window.location.search;
-    window.history.replaceState(window.history.state, "", window.location.pathname);
+    window.history.replaceState(null, "", window.location.pathname);
   }
   return query;
 }

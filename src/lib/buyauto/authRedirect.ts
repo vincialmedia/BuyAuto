@@ -5,10 +5,11 @@ import { isSafeNextPath } from "@/lib/safe-next-path";
  * and where the /auth/confirm page forwards a person after an email link.
  *
  * Supabase only returns a link to a URL on its redirect allow-list or on the
- * Site URL's own host; anything else falls back to the Site URL, i.e. the
- * homepage. In production the Site URL is https://buyauto.ch, so redirects we
- * hand to Supabase use that host (Vercel forwards the apex to www with path
- * and query). Localhost and preview deployments use their own origin.
+ * Site URL's own host; anything else falls back to the request's Referer or
+ * the Site URL, i.e. the homepage. In production the Site URL is
+ * https://buyauto.ch, so redirects we hand to Supabase use that host (Vercel
+ * forwards the apex to www with path and query) and never depend on the
+ * allow-list. Localhost and preview deployments use their own origin.
  */
 
 /** The Supabase Site URL in production. */

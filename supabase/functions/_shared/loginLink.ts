@@ -13,6 +13,10 @@
  * - Only ever for the account's own auth email. The helper looks the account
  *   up by id and returns a login link only when the email goes to exactly that
  *   address, never to a garage contact address or anyone else.
+ * - Only for confirmed accounts. Supabase Auth (since v2.198.0) treats a magic
+ *   link on an unconfirmed account as the confirmation, deletes the password
+ *   set at sign-up and voids the pending confirmation link. An unconfirmed
+ *   account gets the plain link and keeps confirming as before.
  * - Never blocks or delays an email: on any error, or when Supabase takes
  *   longer than LOGIN_LINK_TIMEOUT_MS, it returns the plain `${siteUrl}${path}`
  *   link (the login form then continues to that path after login).
@@ -25,7 +29,7 @@
 
 export const LOGIN_LINK_TIMEOUT_MS = 3000;
 
-type AuthUser = { id?: string | null; email?: string | null } | null | undefined;
+type AuthUser = { id?: string | null; email?: string | null; email_confirmed_at?: string | null } | null | undefined;
 
 /** The part of a supabase-js service-role client this helper uses. */
 export type LoginLinkAdminClient = {
@@ -78,8 +82,10 @@ async function generate(params: LoginLinkParams): Promise<string | null> {
   if (!userId || !recipient) return null;
 
   const { data: userData, error: userError } = await admin.auth.admin.getUserById(userId);
-  const authEmail = userData?.user?.email;
+  const authUser = userData?.user;
+  const authEmail = authUser?.email;
   if (userError || typeof authEmail !== "string" || normalizeEmail(authEmail) !== recipient) return null;
+  if (!authUser?.email_confirmed_at) return null;
 
   const { data, error } = await admin.auth.admin.generateLink({ type: "magiclink", email: authEmail });
   const hashedToken = data?.properties?.hashed_token;
