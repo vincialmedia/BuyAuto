@@ -1,5 +1,5 @@
 -- Test of the listing status guard (trigger zz_guard_listing_status_transition,
--- migration 20261130150000_guard_listing_status_transitions.sql).
+-- migration 20261201064400_guard_listing_status_transitions.sql).
 --
 -- Runs every status change of the listing flow, the hourly sweep that ends pauses
 -- and every known way around the publish rules as real signed-in users (throwaway
