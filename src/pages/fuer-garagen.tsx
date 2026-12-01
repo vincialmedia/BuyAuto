@@ -371,7 +371,7 @@ export default function FuerGaragen() {
               </Link>{" "}
               ·{" "}
               <Link href="/leasinguebernahme" className="text-neutral-300 underline hover:text-white">
-                Leasingübernahme
+                Ablauf einer Leasingübernahme
               </Link>{" "}
               ·{" "}
               <Link href="/eintauschwert-rechner" className="text-neutral-300 underline hover:text-white">

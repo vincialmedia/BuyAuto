@@ -18,7 +18,7 @@ const footerSections = [
   {
     title: "Leasingübernahme",
     links: [
-      { label: "Ratgeber Leasingübernahme", href: "/leasinguebernahme" },
+      { label: "So funktioniert eine Übernahme", href: "/leasinguebernahme" },
       { label: "Was kostet eine Übernahme?", href: "/leasinguebernahme-kosten" },
       { label: "Leasingvertrag übertragen", href: "/leasingvertrag-uebertragen" },
       { label: "Übernahme vs. Auto-Abo", href: "/leasinguebernahme-vs-autoabo" },
