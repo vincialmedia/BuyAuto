@@ -501,7 +501,8 @@ export function ListingDetailV2({
               </div>
             )}
 
-            {leasingTerms && <LeasingCalculator terms={leasingTerms} />}
+            {/* Keyed by listing: the page component is reused between listings, its slider must not be. */}
+            {leasingTerms && <LeasingCalculator key={listing.id} terms={leasingTerms} />}
 
             {(() => {
               const loc = (listing.location ?? "").trim();

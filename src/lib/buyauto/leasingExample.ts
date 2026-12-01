@@ -230,9 +230,91 @@ export function leasingOfferIssues(input: LeasingOfferInput): LeasingOfferIssue[
         message: "Raten und Restwert ergeben zusammen weniger als den Barzahlungspreis. Prüfe die Werte aus der Offerte",
       });
     }
+
+    // The effective rate shown can't be lower than what the figures stand for,
+    // read even the lessee's friendliest way. Lower means a typo, or figures
+    // for another price. Higher is allowed: fees can raise a lessor's rate.
+    if (issues.length === 0 && rate !== null) {
+      const check = rateCheckOf({
+        priceChf: price,
+        firstRateChf: first,
+        monthlyRateChf: monthly,
+        residualChf: residual,
+        termMonths: term,
+        effectiveRatePct: rate,
+      });
+      if (check.tooLow) {
+        issues.push({
+          field: "interest_rate_pct",
+          message:
+            check.impliedPct !== null
+              ? `Barzahlungspreis, Raten und Restwert ergeben einen effektiven Jahreszins von ${formatPercent(check.impliedPct)}, eingetragen sind ${formatPercent(rate)}. Prüfe den Zins und die Beträge aus der Offerte`
+              : "Barzahlungspreis, Raten und Restwert ergeben einen viel höheren effektiven Jahreszins als eingetragen. Prüfe den Zins und die Beträge aus der Offerte",
+        });
+      }
+    }
   }
 
   return issues;
+}
+
+/** How the effective rate entered relates to the rate the example's figures imply. */
+export interface LeasingRateCheck {
+  /** Implied by the figures with payments at the start of each month (the Swiss convention, leasingMath.ts). */
+  impliedPct: number | null;
+  /** The same with payments at the end of each month: the lowest rate the figures can stand for. */
+  impliedInArrearsPct: number | null;
+  /** The rate entered is the one the figures were calculated with: the calculator may use it. */
+  fits: boolean;
+  /** The rate entered matches the figures read with payments at the end of each month. */
+  fitsInArrears: boolean;
+  /** The rate entered is below anything the figures can stand for. */
+  tooLow: boolean;
+}
+
+function rateCheckOf(f: {
+  priceChf: number;
+  firstRateChf: number;
+  monthlyRateChf: number;
+  residualChf: number;
+  termMonths: number;
+  effectiveRatePct: number;
+}): LeasingRateCheck {
+  const payments = {
+    priceChf: f.priceChf,
+    firstPaymentChf: f.firstRateChf > 0 ? f.firstRateChf : f.monthlyRateChf,
+    monthlyRateChf: f.monthlyRateChf,
+    residualChf: f.residualChf,
+    termMonths: f.termMonths,
+  };
+  const inAdvance = impliedMonthlyRate(payments);
+  const inArrears = impliedMonthlyRate({ ...payments, paymentsInAdvance: false });
+  const impliedPct = inAdvance === null ? null : effectivePctFromMonthlyRate(inAdvance);
+  const impliedInArrearsPct = inArrears === null ? null : effectivePctFromMonthlyRate(inArrears);
+  const near = (pct: number | null) => pct !== null && Math.abs(pct - f.effectiveRatePct) <= LEASING_RATE_CHECK_TOLERANCE_PCT;
+
+  const paid =
+    (f.firstRateChf > 0 ? f.firstRateChf + f.monthlyRateChf * (f.termMonths - 1) : f.monthlyRateChf * f.termMonths) +
+    f.residualChf;
+  const tooLow =
+    impliedInArrearsPct !== null
+      ? f.effectiveRatePct < impliedInArrearsPct - LEASING_RATE_CHECK_TOLERANCE_PCT
+      : // No rate found although the payments cover the price: only a rate far above the legal maximum fits.
+        paid >= f.priceChf;
+
+  return { impliedPct, impliedInArrearsPct, fits: near(impliedPct), fitsInArrears: near(impliedInArrearsPct), tooLow };
+}
+
+/** The rate check for a complete offer (the form's note and the calculator use it). */
+export function leasingRateCheck(terms: LeasingTerms): LeasingRateCheck {
+  return rateCheckOf({
+    priceChf: terms.priceChf,
+    firstRateChf: terms.firstRateChf,
+    monthlyRateChf: terms.monthlyRateChf,
+    residualChf: terms.residualChf,
+    termMonths: terms.termMonths,
+    effectiveRatePct: terms.effectiveRatePct,
+  });
 }
 
 /**
@@ -339,16 +421,9 @@ export function leasingExampleQuote(terms: LeasingTerms): LeasingQuote {
   };
 }
 
-/** The effective rate the example's figures imply, to check the one entered. */
+/** The effective rate the example's figures imply (payments at the start of each month). */
 export function impliedEffectiveRatePct(terms: LeasingTerms): number | null {
-  const monthlyInterestRate = impliedMonthlyRate({
-    priceChf: terms.priceChf,
-    firstPaymentChf: terms.firstRateChf > 0 ? terms.firstRateChf : terms.monthlyRateChf,
-    monthlyRateChf: terms.monthlyRateChf,
-    residualChf: terms.residualChf,
-    termMonths: terms.termMonths,
-  });
-  return monthlyInterestRate === null ? null : effectivePctFromMonthlyRate(monthlyInterestRate);
+  return leasingRateCheck(terms).impliedPct;
 }
 
 export interface LeasingCalculatorModel {
@@ -356,6 +431,8 @@ export interface LeasingCalculatorModel {
   minDownPaymentChf: number;
   maxDownPaymentChf: number;
   stepChf: number;
+  /** Steps of stepChf from the minimum to the maximum (the slider runs over 0 … stepCount). */
+  stepCount: number;
   /** Monthly rate implied by the lessor's example (the rate its figures were calculated with). */
   monthlyInterestRate: number;
   /** Present value of the n monthly rates per franc of rate, at that rate. */
@@ -364,11 +441,13 @@ export interface LeasingCalculatorModel {
 
 /**
  * The calculator only lets the buyer pay more Anzahlung: term, km, Restwert and
- * the lessor's rate stay as in the example. Null when the example leaves no room
- * or its figures imply no plausible rate.
+ * the lessor's rate stay as in the example. Null when the example leaves no room,
+ * or when the effective rate entered isn't the one its figures were calculated
+ * with: the calculator prints that rate next to its own result.
  */
 export function leasingCalculatorModel(terms: LeasingTerms): LeasingCalculatorModel | null {
   const example = leasingExampleQuote(terms);
+  if (!leasingRateCheck(terms).fits) return null;
   const monthlyInterestRate = impliedMonthlyRate({
     priceChf: terms.priceChf,
     firstPaymentChf: terms.firstRateChf > 0 ? terms.firstRateChf : terms.monthlyRateChf,
@@ -395,9 +474,16 @@ export function leasingCalculatorModel(terms: LeasingTerms): LeasingCalculatorMo
     minDownPaymentChf: example.downPaymentChf,
     maxDownPaymentChf: roundRappen(example.downPaymentChf + steps * LEASING_CALCULATOR_STEP_CHF),
     stepChf: LEASING_CALCULATOR_STEP_CHF,
+    stepCount: steps,
     monthlyInterestRate,
     annuityFactor,
   };
+}
+
+/** The Anzahlung at a step of the calculator's slider (0 is the example's). */
+export function downPaymentAtStep(model: LeasingCalculatorModel, step: number): number {
+  const index = Number.isFinite(step) ? Math.min(model.stepCount, Math.max(0, Math.round(step))) : 0;
+  return index === model.stepCount ? model.maxDownPaymentChf : roundRappen(model.minDownPaymentChf + index * model.stepChf);
 }
 
 /**

@@ -2,7 +2,8 @@
  * Checks for the leasing math and the Rechnungsbeispiel: `npx tsx scripts/test-leasing-math.ts`.
  * Exits non-zero on the first failed assertion.
  *
- * Reference vector: Cembra Money Bank's leasing flyer (cmb_moto_flyer_1_de.pdf):
+ * Reference vector: Cembra Money Bank's leasing flyer,
+ * https://faq.cembra.ch/~/media/docs/b2b/de/cmb_moto_flyer_1_de.pdf (retrieved 1 December 2026):
  * Barkaufpreis CHF 11'000, Restwert CHF 1'000, 36 Monate, Zins nominal 7.95 %,
  * effektiv 8.25 %, Monatsrate CHF 317.65.
  */
@@ -18,8 +19,10 @@ import {
 } from "../src/lib/buyauto/leasingMath";
 import {
   VOLLKASKO_SENTENCE,
+  downPaymentAtStep,
   impliedEffectiveRatePct,
   leasingCalculatorModel,
+  leasingRateCheck,
   leasingExampleQuote,
   leasingExampleSentences,
   leasingOfferIssues,
@@ -247,10 +250,83 @@ close(impliedEffectiveRatePct(terms) as number, 3.99, 0.02, "implied effective r
   // Capped at the maximum.
   assert.deepEqual(quoteWithDownPayment(terms, model, 1e9), quoteWithDownPayment(terms, model, model.maxDownPaymentChf));
 
-  // No room above the example's Anzahlung: no calculator.
-  const bigFirstRate = leasingTermsFromOffer({ ...validOffer, example_first_rate_chf: 13346.12 }) as LeasingTerms;
+  // No room above the example's Anzahlung: no calculator. CHF 11'500 is less than
+  // one CHF 500 step below 40 % of the price; the rate is the one at 3.99 %.
+  const bigDownPayment = 11500;
+  const bigRate =
+    Math.ceil(
+      leasingRateInAdvance({
+        priceChf: 29900,
+        downPaymentChf: bigDownPayment,
+        residualChf: 13455,
+        termMonths: 48,
+        monthlyInterestRate: monthlyRateFromEffectivePct(3.99),
+      }) * 100
+    ) / 100;
+  const bigFirstRate = leasingTermsFromOffer({
+    ...validOffer,
+    example_first_rate_chf: bigDownPayment + bigRate,
+    example_monthly_rate_chf: bigRate,
+  }) as LeasingTerms;
   assert.ok(bigFirstRate);
+  assert.ok(leasingRateCheck(bigFirstRate).fits);
   assert.equal(leasingCalculatorModel(bigFirstRate), null);
+
+  // The slider runs over steps: step 0 is the example's Anzahlung, Rappen included.
+  const rappen = leasingTermsFromOffer({ ...validOffer, example_first_rate_chf: 3336.47 }) as LeasingTerms;
+  const rappenModel = leasingCalculatorModel(rappen);
+  assert.ok(rappenModel);
+  assert.equal(downPaymentAtStep(rappenModel, 0), 2990.35);
+  assert.deepEqual(quoteWithDownPayment(rappen, rappenModel, downPaymentAtStep(rappenModel, 0)), leasingExampleQuote(rappen));
+  assert.equal(downPaymentAtStep(rappenModel, 1), 3490.35);
+  assert.equal(downPaymentAtStep(rappenModel, rappenModel.stepCount), rappenModel.maxDownPaymentChf);
+  assert.equal(downPaymentAtStep(rappenModel, 999), rappenModel.maxDownPaymentChf);
+  assert.equal(downPaymentAtStep(rappenModel, -3), 2990.35);
+}
+
+// ── The effective rate entered against the figures ──────────────────────────
+
+{
+  // Higher than the figures imply (fees, or a typo): saved, flagged in the form, no calculator.
+  const higher = leasingTermsFromOffer({ ...validOffer, interest_rate_pct: 6.5 }) as LeasingTerms;
+  assert.ok(higher, "a rate above the figures' rate is saved");
+  const higherCheck = leasingRateCheck(higher);
+  assert.ok(!higherCheck.fits && !higherCheck.fitsInArrears && !higherCheck.tooLow, JSON.stringify(higherCheck));
+  assert.equal(leasingCalculatorModel(higher), null, "no calculator when the rate entered isn't the figures' rate");
+
+  // Lower than anything the figures can stand for: a typo …
+  const typo = leasingOfferIssues({ ...validOffer, interest_rate_pct: 0.01 });
+  assert.deepEqual(typo.map((i) => i.field), ["interest_rate_pct"]);
+  assert.match(typo[0].message, /eingetragen sind 0\.01/);
+  assert.equal(leasingTermsFromOffer({ ...validOffer, interest_rate_pct: 0.01 }), null);
+  // … or the CHF 29'900 example re-confirmed after the price dropped by CHF 1'000.
+  assert.deepEqual(issueFields({ example_price_chf: 28900 }), ["interest_rate_pct"]);
+
+  // A lessor that calculates with payments at the end of each month: accepted, no calculator.
+  const i = monthlyRateFromEffectivePct(8.25);
+  const inAdvance = leasingRateInAdvance({ priceChf: 11000, downPaymentChf: 0, residualChf: 1000, termMonths: 36, monthlyInterestRate: i });
+  const arrears = leasingTermsFromOffer({
+    enabled: true,
+    lessor_name: "Test Leasing AG",
+    interest_rate_pct: 8.25,
+    min_term_months: 36,
+    max_term_months: 36,
+    km_options: [10000],
+    example_price_chf: 11000,
+    example_first_rate_chf: 0,
+    example_monthly_rate_chf: Math.round(inAdvance * (1 + i) * 100) / 100,
+    example_residual_chf: 1000,
+    example_deposit_chf: 0,
+    vollkasko: "not_included",
+  }) as LeasingTerms;
+  assert.ok(arrears, "an example calculated in arrears is accepted");
+  const arrearsCheck = leasingRateCheck(arrears);
+  assert.ok(arrearsCheck.fitsInArrears && !arrearsCheck.fits && !arrearsCheck.tooLow, JSON.stringify(arrearsCheck));
+  assert.equal(leasingCalculatorModel(arrears), null);
+
+  // The example itself fits.
+  const fitting = leasingRateCheck(terms);
+  assert.ok(fitting.fits && !fitting.tooLow);
 }
 
 // A lessor's example entered as the form asks for it prints exactly the lessor's figures.

@@ -67,7 +67,7 @@ export function ModernListingCard({ listing, onDetailsClick, priority = false, o
   const purchasePriceLine = purchasePriceChf ? formatChf(purchasePriceChf) : null;
 
   // Leasingübernahme leads with the monthly rate; a purchase price is only the
-  // secondary "Kaufpreis" line. Leasing leads with its teaser. Direktkauf shows the price.
+  // secondary "Kaufpreis" line. Direktkauf, with or without Leasing, shows the price.
   const primaryLine = isLeaseTakeover
     ? takeoverMonthlyChf
       ? `${formatChf(takeoverMonthlyChf)} / Monat`

@@ -890,11 +890,19 @@ export function Step1Form() {
         return;
       }
 
+      // Step 2 owns a Direktkauf's financing. A Step 1 edit that keeps the
+      // Direktkauf leaves it as saved, so an offer the save path would refuse
+      // (e.g. a half-typed leasing offer in the wizard) can't block it here.
+      const keepsDirectPurchase = nextDealType === "direct_purchase" && (data as any).deal_type === "direct_purchase";
       const payload: ListingUpdatePayload = {
         id: (data as any).id ?? undefined,
         deal_type: nextDealType,
-        financing_type: nextFinancingType,
-        leasing_offer: nextDealType === "lease_takeover" ? null : ((data as any).leasing_offer ?? null),
+        ...(keepsDirectPurchase
+          ? {}
+          : {
+              financing_type: nextFinancingType,
+              leasing_offer: nextDealType === "lease_takeover" ? null : ((data as any).leasing_offer ?? null),
+            }),
 
         vin: normalizedVin.length > 0 ? normalizedVin : null,
         tg_nr: savedTgNr,

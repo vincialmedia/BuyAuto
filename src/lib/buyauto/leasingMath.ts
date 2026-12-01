@@ -76,6 +76,10 @@ export function leasingRateInAdvance(args: {
  * first payment (at signing), the further n − 1 monthly rates and the Restwert
  * after n months are worth exactly the price today. Null when the payments add
  * up to less than the price (no positive rate fits) or only an absurd rate fits.
+ *
+ * paymentsInAdvance false reads the same payments one month later each (paid at
+ * the end of every month). That gives the lowest rate the figures can stand for,
+ * for a lessor who calculates that way.
  */
 export function impliedMonthlyRate(args: {
   priceChf: number;
@@ -83,14 +87,19 @@ export function impliedMonthlyRate(args: {
   monthlyRateChf: number;
   residualChf: number;
   termMonths: number;
+  /** Payments at the start of each month (the convention above, default) or at the end. */
+  paymentsInAdvance?: boolean;
 }): number | null {
   const { priceChf, firstPaymentChf, monthlyRateChf, residualChf, termMonths } = args;
   if (![priceChf, firstPaymentChf, monthlyRateChf, residualChf, termMonths].every(Number.isFinite)) return null;
   if (priceChf <= 0 || firstPaymentChf <= 0 || monthlyRateChf <= 0 || residualChf < 0 || termMonths < 1) return null;
 
   const n = Math.floor(termMonths);
-  const presentValue = (i: number) =>
-    firstPaymentChf + monthlyRateChf * (annuityDueFactor(i, n) - 1) + residualChf * discountFactor(i, n);
+  const inAdvance = args.paymentsInAdvance !== false;
+  const presentValue = (i: number) => {
+    const payments = firstPaymentChf + monthlyRateChf * (annuityDueFactor(i, n) - 1);
+    return (inAdvance ? payments : payments / (1 + i)) + residualChf * discountFactor(i, n);
+  };
 
   if (presentValue(0) < priceChf) return null;
   if (presentValue(0) === priceChf) return 0;

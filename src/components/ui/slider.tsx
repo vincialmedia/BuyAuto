@@ -12,8 +12,10 @@ const Slider = React.forwardRef <
         min?: number;
         max?: number;
         "aria-label"?: string;
+        /** Spoken value of the thumb when the slider's numbers aren't the value itself (e.g. a step index). */
+        thumbAriaValueText?: string;
     }
-        > (({ className, step = 1, min = 0, max = 100, ...props }, ref) => (
+        > (({ className, step = 1, min = 0, max = 100, thumbAriaValueText, ...props }, ref) => (
             <SliderPrimitive.Root
                 ref={ref}
                 step={step}
@@ -31,6 +33,7 @@ const Slider = React.forwardRef <
 
                 {/* Single-thumb slider by default; callers can pass multiple values if desired */}
                 <SliderPrimitive.Thumb
+                    aria-valuetext={thumbAriaValueText}
                     className={cn(
                         "block h-5 w-5 rounded-full border-2 border-red-600 bg-white shadow-lg transition-all",
                         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 focus-visible:ring-offset-2",

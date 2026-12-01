@@ -24,7 +24,6 @@ import {
   cleanLeasingOfferFields,
   cleanLessorName,
   leasingOfferIssues,
-  leasingTermsFromOffer,
   type LeasingOfferField,
   type LeasingOfferInput,
 } from "@/lib/buyauto/leasingExample";
@@ -118,6 +117,66 @@ function completeLeasingOffer(values: Partial<DirectPurchaseFinancingForm>) {
   const input = leasingOfferInputFromValues(values, values.leasing_confirmed === true);
   if (leasingOfferIssues(input).length > 0) return null;
   return { enabled: true, ...cleanLeasingOfferFields(input) };
+}
+
+/**
+ * The financing keys the autosave and the draft snapshot write to the wizard.
+ * A leasing offer is kept as typed, complete or not, so nothing is lost when the
+ * garage steps back. Only the save path writes an offer to the listing, and it
+ * refuses an incomplete one (createListingService); Step 1 leaves an unchanged
+ * Direktkauf's financing alone (Step1Form), so a half-typed offer can't block it.
+ * The cash and takeover keys are the same as before.
+ */
+function wizardFinancingPatch(values: Partial<DirectPurchaseFinancingForm>, leaseTakeoverOffer: Record<string, unknown> | undefined) {
+  if (values.leasing_enabled) {
+    const typed = Object.fromEntries(
+      Object.entries(leasingOfferInputFromValues(values, values.leasing_confirmed === true)).filter(([, v]) => v !== undefined)
+    );
+    const offer = completeLeasingOffer(values) ?? { enabled: true, ...typed };
+    return { financing_type: "leasing", leasing_offer: { ...offer, lease_takeover_offer: leaseTakeoverOffer } };
+  }
+  return {
+    financing_type: "cash",
+    leasing_offer: leaseTakeoverOffer
+      ? {
+          enabled: false,
+          interest_rate_pct: 0,
+          down_payment_pct: 0,
+          no_down_payment: false,
+          min_term_months: 0,
+          max_term_months: 0,
+          lease_takeover_offer: leaseTakeoverOffer,
+        }
+      : null,
+  };
+}
+
+/**
+ * The form's leasing fields from the wizard's offer, complete or as typed so
+ * far. Only offers of this form (they carry lessor_name); an older offer starts
+ * empty. The confirmation carries over only while the price is the one the
+ * figures were confirmed for.
+ */
+function leasingFormDefaults(offer: unknown, currentPriceChf: number | undefined): Partial<DirectPurchaseFinancingForm> & { leasing_confirmed: boolean } {
+  const o = offer && typeof offer === "object" ? (offer as Record<string, unknown>) : null;
+  if (!o || o.enabled !== true || !("lessor_name" in o)) return { lessor_name: "", leasing_confirmed: false };
+  const minTerm = finiteOrUndefined(o.min_term_months);
+  const maxTerm = finiteOrUndefined(o.max_term_months);
+  const firstRate = finiteOrUndefined(o.example_first_rate_chf);
+  const examplePrice = finiteOrUndefined(o.example_price_chf);
+  return {
+    lessor_name: typeof o.lessor_name === "string" ? o.lessor_name : "",
+    interest_rate_pct: finiteOrUndefined(o.interest_rate_pct),
+    leasing_term_months: minTerm !== undefined && minTerm === maxTerm ? minTerm : undefined,
+    leasing_km_per_year: Array.isArray(o.km_options) ? finiteOrUndefined(o.km_options[0]) : undefined,
+    leasing_monthly_rate_chf: finiteOrUndefined(o.example_monthly_rate_chf),
+    leasing_first_rate_chf: firstRate !== undefined && firstRate > 0 ? firstRate : undefined,
+    leasing_residual_chf: finiteOrUndefined(o.example_residual_chf),
+    leasing_deposit_chf: finiteOrUndefined(o.example_deposit_chf),
+    leasing_vollkasko: typeof o.vollkasko === "string" ? o.vollkasko : undefined,
+    leasing_confirmed:
+      examplePrice !== undefined && currentPriceChf !== undefined && examplePrice === Math.round(currentPriceChf),
+  };
 }
 
 /** Where each offer check shows its message in this form (the price has its own field). */
@@ -282,9 +341,6 @@ export function DirectPurchaseFinancingDetails() {
   }, [data]);
 
   const existingTakeover = existingOffer?.lease_takeover_offer ?? null;
-  // Prefill only from a complete offer of this form; an incomplete one or one
-  // from an older form starts empty.
-  const existingLeasingTerms = useMemo(() => leasingTermsFromOffer(existingOffer), [existingOffer]);
 
   // A Leasing offer is garage-only. The initial value is still derived purely
   // from the listing data (the profile may not be resolved when the form
@@ -337,22 +393,10 @@ export function DirectPurchaseFinancingDetails() {
       // UI field removed; keep empty for backward compatibility, but we don't rely on it.
       lease_takeover_pickup_canton_code: "",
 
-      // Every leasing figure comes from the lessor's offer: no defaults. The
-      // confirmation carries over only while the price is the one the offer was for.
+      // Every leasing figure comes from the lessor's offer: no defaults. A
+      // half-typed offer comes back as typed (wizardFinancingPatch).
       leasing_enabled: leasingEnabledInitial,
-      lessor_name: existingLeasingTerms?.lessorName ?? "",
-      interest_rate_pct: existingLeasingTerms?.effectiveRatePct,
-      leasing_term_months: existingLeasingTerms?.termMonths,
-      leasing_km_per_year: existingLeasingTerms?.kmPerYear,
-      leasing_monthly_rate_chf: existingLeasingTerms?.monthlyRateChf,
-      leasing_first_rate_chf:
-        existingLeasingTerms && existingLeasingTerms.firstRateChf > 0 ? existingLeasingTerms.firstRateChf : undefined,
-      leasing_residual_chf: existingLeasingTerms?.residualChf,
-      leasing_deposit_chf: existingLeasingTerms?.depositChf,
-      leasing_vollkasko: existingLeasingTerms?.vollkasko,
-      leasing_confirmed:
-        existingLeasingTerms !== null &&
-        existingLeasingTerms.priceChf === toNumberOrUndefined((data as unknown as { purchase_price_chf?: unknown }).purchase_price_chf),
+      ...leasingFormDefaults(existingOffer, toNumberOrUndefined((data as unknown as { purchase_price_chf?: unknown }).purchase_price_chf)),
     },
     mode: "onBlur",
   });
@@ -426,7 +470,6 @@ export function DirectPurchaseFinancingDetails() {
       if (t) clearTimeout(t);
 
       t = setTimeout(() => {
-        const leasingEnabledNow = Boolean((values as any)?.leasing_enabled);
         const leaseTakeoverEnabledNow = Boolean((values as any)?.lease_takeover_enabled);
 
         const takeoverPickupCanton = step1CantonCode ?? "XX";
@@ -446,28 +489,7 @@ export function DirectPurchaseFinancingDetails() {
               }
             : undefined;
 
-        // While the leasing offer is incomplete or unconfirmed, the wizard keeps
-        // its last saved financing: a half-typed offer must never reach a save
-        // from another step (Step 1 saves an existing listing with it).
-        const completeOffer = leasingEnabledNow ? completeLeasingOffer(values as Partial<DirectPurchaseFinancingForm>) : null;
-        const financingPatch = leasingEnabledNow
-          ? completeOffer
-            ? { financing_type: "leasing", leasing_offer: { ...completeOffer, lease_takeover_offer: leaseTakeoverOffer } }
-            : {}
-          : {
-              financing_type: "cash",
-              leasing_offer: leaseTakeoverOffer
-                ? {
-                    enabled: false,
-                    interest_rate_pct: 0,
-                    down_payment_pct: 0,
-                    no_down_payment: false,
-                    min_term_months: 0,
-                    max_term_months: 0,
-                    lease_takeover_offer: leaseTakeoverOffer,
-                  }
-                : null,
-            };
+        const financingPatch = wizardFinancingPatch(values as Partial<DirectPurchaseFinancingForm>, leaseTakeoverOffer);
 
         updateData({
           deal_type: "direct_purchase",
@@ -490,7 +512,6 @@ export function DirectPurchaseFinancingDetails() {
     registerDraftSnapshotter(() => {
       const values = getValues();
 
-      const leasingEnabledNow = Boolean(values.leasing_enabled);
       const leaseTakeoverEnabledNow = Boolean(values.lease_takeover_enabled);
 
       const purchasePriceChf =
@@ -512,26 +533,7 @@ export function DirectPurchaseFinancingDetails() {
             }
           : undefined;
 
-      // Same rule as the autosave: an incomplete leasing offer leaves the saved financing as it is.
-      const completeOffer = leasingEnabledNow ? completeLeasingOffer(values) : null;
-      const financingPatch = leasingEnabledNow
-        ? completeOffer
-          ? { financing_type: "leasing", leasing_offer: { ...completeOffer, lease_takeover_offer: leaseTakeoverOffer } }
-          : {}
-        : {
-            financing_type: "cash",
-            leasing_offer: leaseTakeoverOffer
-              ? {
-                  enabled: false,
-                  interest_rate_pct: 0,
-                  down_payment_pct: 0,
-                  no_down_payment: false,
-                  min_term_months: 0,
-                  max_term_months: 0,
-                  lease_takeover_offer: leaseTakeoverOffer,
-                }
-              : null,
-          };
+      const financingPatch = wizardFinancingPatch(values, leaseTakeoverOffer);
 
       return {
         deal_type: "direct_purchase",

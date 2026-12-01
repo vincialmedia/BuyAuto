@@ -354,7 +354,7 @@ export const LEASING_MAX_EFFECTIVE_RATE = {
   pct: 10,
   source: {
     title: "Verordnung des EJPD über den Höchstzinssatz für Konsumkredite, SR 221.214.111, Art. 1 Abs. 1",
-    url: "https://www.fedlex.admin.ch/eli/cc/2021/791/de",
+    url: "https://www.fedlex.admin.ch/eli/cc/2021/791/de#art_1",
     stand: "Stand am 1. Januar 2026",
   },
 } as const;

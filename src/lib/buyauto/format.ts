@@ -51,3 +51,23 @@ export function pluralize(count: number, singular: string, plural: string): stri
 export function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${pluralize(count, singular, plural)}`;
 }
+
+/**
+ * A number typed or pasted the Swiss way, as in a lessor's offer: "3'336.12",
+ * "CHF 3’336.12", "10 000 km", "3,99 %", "500.–". NaN when it holds no number.
+ * With both "." and "," the last one is the decimal separator.
+ */
+export function parseSwissNumber(value: unknown): number {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string") return NaN;
+  let s = value
+    .replace(/chf|fr\.|km|%/gi, "")
+    .replace(/[\s  '’‘`´]/g, "")
+    .replace(/\.?[–—-]+$/, "");
+  const lastDot = s.lastIndexOf(".");
+  const lastComma = s.lastIndexOf(",");
+  if (lastComma > lastDot) s = s.replace(/\./g, "").replace(",", ".");
+  else if (lastComma !== -1) s = s.replace(/,/g, "");
+  if (s === "" || !/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return NaN;
+  return Number(s);
+}

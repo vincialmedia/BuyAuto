@@ -8,16 +8,15 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import { LEASING_MAX_EFFECTIVE_RATE } from "@/lib/buyauto/facts";
-import { formatChf, formatPercent } from "@/lib/buyauto/format";
+import { formatChf, formatPercent, parseSwissNumber } from "@/lib/buyauto/format";
 import {
-  LEASING_RATE_CHECK_TOLERANCE_PCT,
   LEASING_TERM_MAX_MONTHS,
   LEASING_TERM_MIN_MONTHS,
   LESSOR_NAME_MAX_LENGTH,
   VOLLKASKO_OPTIONS,
-  impliedEffectiveRatePct,
   leasingExampleQuote,
   leasingExampleSentences,
+  leasingRateCheck,
   leasingTermsFromOffer,
   type VollkaskoOption,
 } from "@/lib/buyauto/leasingExample";
@@ -68,18 +67,20 @@ function FieldError({ error }: { error: unknown }) {
   return typeof message === "string" ? <p className="text-sm text-red-500 font-light">{message}</p> : null;
 }
 
+/**
+ * A number field that takes the figures the way a lessor's offer prints them
+ * ("3'336.12", "CHF 13'455", "3,99 %"): a text input, read with parseSwissNumber.
+ * An empty or unreadable field is NaN, which the form treats as not filled in.
+ */
 function NumberField(props: {
   id: string;
   label: string;
   hint?: string;
-  step: string;
-  min?: number;
-  max?: number;
   register: UseFormRegister<any>;
   error: unknown;
   suffix?: string;
 }) {
-  const { id, label, hint, step, min, max, register, error, suffix } = props;
+  const { id, label, hint, register, error, suffix } = props;
   return (
     <div className="space-y-2">
       <Label htmlFor={id} className="text-sm font-medium text-neutral-700">
@@ -88,12 +89,10 @@ function NumberField(props: {
       <div className="relative">
         <Input
           id={id}
-          type="number"
+          type="text"
           inputMode="decimal"
-          step={step}
-          min={min}
-          max={max}
-          {...register(id, { valueAsNumber: true })}
+          autoComplete="off"
+          {...register(id, { setValueAs: parseSwissNumber })}
           className={suffix ? `${inputClass} pr-16` : inputClass}
         />
         {suffix ? (
@@ -116,9 +115,8 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
     () => (hasMounted && leasingEnabled ? leasingTermsFromOffer(previewOffer) : null),
     [hasMounted, leasingEnabled, previewOffer]
   );
-  const impliedPct = useMemo(() => (terms ? impliedEffectiveRatePct(terms) : null), [terms]);
-  const rateMatches =
-    terms !== null && impliedPct !== null && Math.abs(impliedPct - terms.effectiveRatePct) <= LEASING_RATE_CHECK_TOLERANCE_PCT;
+  // How the rate entered relates to the figures (a rate below them is already a field error).
+  const rateCheck = useMemo(() => (terms ? leasingRateCheck(terms) : null), [terms]);
 
   const priceLabel = purchasePriceChf > 0 ? formatChf(purchasePriceChf) : "dem Direktkaufpreis oben";
 
@@ -160,10 +158,7 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
           <NumberField
             id="interest_rate_pct"
             label="Effektiver Jahreszins (%) *"
-            hint={`Höchstens ${formatPercent(LEASING_MAX_EFFECTIVE_RATE.pct, 0)} (gesetzlicher Höchstzinssatz, SR 221.214.111).`}
-            step="0.01"
-            min={0.01}
-            max={LEASING_MAX_EFFECTIVE_RATE.pct}
+            hint={`Höchstens ${formatPercent(LEASING_MAX_EFFECTIVE_RATE.pct, 0)} (gesetzlicher Höchstzinssatz, SR 221.214.111, ${LEASING_MAX_EFFECTIVE_RATE.source.stand}).`}
             register={anyRegister}
             error={anyErrors.interest_rate_pct}
           />
@@ -172,9 +167,6 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
             id="leasing_term_months"
             label="Laufzeit (Monate) *"
             hint={`Zwischen ${LEASING_TERM_MIN_MONTHS} und ${LEASING_TERM_MAX_MONTHS} Monaten.`}
-            step="1"
-            min={LEASING_TERM_MIN_MONTHS}
-            max={LEASING_TERM_MAX_MONTHS}
             register={anyRegister}
             error={anyErrors.leasing_term_months}
           />
@@ -182,8 +174,6 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
           <NumberField
             id="leasing_km_per_year"
             label="Fahrleistung (km pro Jahr) *"
-            step="1"
-            min={0}
             register={anyRegister}
             error={anyErrors.leasing_km_per_year}
             suffix="km"
@@ -193,8 +183,6 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
             id="leasing_monthly_rate_chf"
             label="Leasingrate pro Monat *"
             hint="Bei einer 1. grossen Rate die Rate ab dem 2. Monat."
-            step="0.01"
-            min={0}
             register={anyRegister}
             error={anyErrors.leasing_monthly_rate_chf}
             suffix="CHF"
@@ -204,8 +192,6 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
             id="leasing_first_rate_chf"
             label="1. grosse Rate (optional)"
             hint="Nur wenn die Offerte eine erhöhte erste Zahlung hat. Nennt sie eine Sonderzahlung oder Anzahlung zusätzlich zur ersten Monatsrate, trag beide zusammen ein."
-            step="0.01"
-            min={0}
             register={anyRegister}
             error={anyErrors.leasing_first_rate_chf}
             suffix="CHF"
@@ -214,8 +200,6 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
           <NumberField
             id="leasing_residual_chf"
             label="Restwert *"
-            step="0.01"
-            min={0}
             register={anyRegister}
             error={anyErrors.leasing_residual_chf}
             suffix="CHF"
@@ -225,8 +209,6 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
             id="leasing_deposit_chf"
             label="Kaution *"
             hint="0, wenn die Offerte keine Kaution verlangt."
-            step="0.01"
-            min={0}
             register={anyRegister}
             error={anyErrors.leasing_deposit_chf}
             suffix="CHF"
@@ -289,16 +271,19 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
               </p>
             )}
 
-            {terms && impliedPct !== null && !rateMatches && (
-              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                Kontrolle: Barzahlungspreis, Raten und Restwert ergeben einen effektiven Jahreszins von{" "}
-                {formatPercent(impliedPct)}, eingetragen sind {formatPercent(terms.effectiveRatePct)}. Prüfe die Werte mit
-                der Offerte.
+            {terms && rateCheck && !rateCheck.fits && rateCheck.fitsInArrears && (
+              <p className="mt-3 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">
+                Die Werte passen zu Raten, die jeweils am Monatsende fällig sind. Das Rechnungsbeispiel erscheint wie
+                eingetragen, den Rechner für eine höhere Anzahlung zeigt BuyAuto dazu nicht.
               </p>
             )}
-            {terms && impliedPct === null && (
+            {terms && rateCheck && !rateCheck.fits && !rateCheck.fitsInArrears && (
               <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                Kontrolle: Zu diesen Werten passt kein Zinssatz. Prüfe Raten, Restwert und Barzahlungspreis mit der Offerte.
+                {rateCheck.impliedPct !== null
+                  ? `Kontrolle: Barzahlungspreis, Raten und Restwert ergeben einen effektiven Jahreszins von ${formatPercent(rateCheck.impliedPct)}, eingetragen sind ${formatPercent(terms.effectiveRatePct)}.`
+                  : "Kontrolle: Zu diesen Werten passt kein Zinssatz."}{" "}
+                Steht der Zins so in der Offerte, zum Beispiel wegen Gebühren, kannst du weiterfahren; den Rechner für eine
+                höhere Anzahlung zeigt BuyAuto dann nicht. Sonst prüfe die Werte mit der Offerte.
               </p>
             )}
           </div>
