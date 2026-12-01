@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/router";
-import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 
@@ -17,12 +16,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { VehicleBasicsSection, type CanonicalOption, type VehicleStepFormValues } from "./VehicleBasicsSection";
 import type { DealType, FinancingType, ListingData } from "@/lib/buyauto/types";
-import {
-  composeListingTitle,
-  sanitizeTitleSuffix,
-  tgDecodeUrl,
-} from "@/lib/buyauto/listingContract";
+import { tgDecodeUrl } from "@/lib/buyauto/listingContract";
 import { vehicleStepDefaults, vehicleStepSchema } from "./vehicleStepSchema";
+import { vehicleStepTitleFields } from "./vehicleTitle";
 
 type VinDecodeResponse = {
   vin: string;
@@ -60,32 +56,6 @@ function isEmptyValue(v: unknown): boolean {
   if (typeof v === "string") return v.trim().length === 0;
   return false;
 }
-
-/**
- * Join model + variant for the title without repeating shared tokens.
- * Model "AMG G 63" + variant "G 63 4MATIC" reads "AMG G 63 4MATIC",
- * not "AMG G 63 G 63 4MATIC": the longest model-suffix that equals a
- * variant-prefix is dropped from the variant.
- */
-function joinModelAndVariant(modelName: string, variantName: string): string {
-  const modelTokens = modelName.split(/\s+/).filter(Boolean);
-  const variantTokens = variantName.split(/\s+/).filter(Boolean);
-
-  let overlap = 0;
-  const max = Math.min(modelTokens.length, variantTokens.length);
-  for (let n = max; n > 0; n--) {
-    const suffix = modelTokens.slice(-n).join(" ").toLowerCase();
-    const prefix = variantTokens.slice(0, n).join(" ").toLowerCase();
-    if (suffix === prefix) {
-      overlap = n;
-      break;
-    }
-  }
-
-  const rest = variantTokens.slice(overlap).join(" ");
-  return [modelName, rest].filter(Boolean).join(" ").trim();
-}
-
 
 export function Step1Form() {
   const router = useRouter();
@@ -495,21 +465,15 @@ export function Step1Form() {
     registerDraftSnapshotter(() => {
       const values = getValues();
 
-      const makeName = makes.find((m) => m.id === values.make_id)?.name ?? "";
-      const modelName = models.find((m) => m.id === values.model_id)?.name ?? "";
-      const variantName = values.variant_id ? (variants.find((v) => v.id === values.variant_id)?.name ?? "") : "";
-
-      // Falls back to data.title only when no make is picked — that stored
-      // title is already composed, so the suffix must not be appended twice.
-      const title = makeName
-        ? composeListingTitle(
-            [makeName, variantName ? joinModelAndVariant(modelName, variantName) : modelName]
-              .filter(Boolean)
-              .join(" ")
-              .trim(),
-            values.title_suffix
-          )
-        : (data as any)?.title;
+      // As «Weiter» saves them (decoded trim and all): a draft saved while this
+      // step is open can reopen past it and be published from there.
+      const { makeName, modelName, titleSuffix, title } = vehicleStepTitleFields({
+        values,
+        makes,
+        models,
+        variants,
+        data,
+      });
 
       return {
         ...values,
@@ -520,9 +484,10 @@ export function Step1Form() {
         variant_text: (data as any)?.variant_text ?? null,
         catalog_confidence: (data as any)?.catalog_confidence ?? null,
         catalog_needs_review: (data as any)?.catalog_needs_review ?? null,
-        brand: makeName || (data as any)?.brand,
-        model: modelName || (data as any)?.model,
+        brand: makeName,
+        model: modelName,
         title,
+        title_suffix: titleSuffix || null,
       } as any;
     });
 
@@ -620,52 +585,14 @@ export function Step1Form() {
 
     setIsSubmitting(true);
     try {
-      // Catalog lookups come up empty while the makes/models fetch is loading
-      // or after it failed — fall back to the names already in wizard state
-      // instead of committing "" and wiping brand/model from the draft.
-      const makeName = makes.find((m) => m.id === values.make_id)?.name || ((data as any)?.brand ?? "");
-      const modelName = models.find((m) => m.id === values.model_id)?.name || ((data as any)?.model ?? "");
-
-      // The model picker deliberately holds the catalog FAMILY ("5 Series") so
-      // search facets group correctly — the engine/version goes into the title.
-      // A variant picked from the catalog wins ("320d"); otherwise the decoded
-      // trim ("530i xDrive") is folded in, stripping a leading repeat of the
-      // model name ("A4 40 TDI" under model "A4" → "40 TDI").
-      const selectedVariantName = values.variant_id
-        ? (variants.find((v) => v.id === values.variant_id)?.name ?? "")
-        : "";
-      // The decoded trim belongs to the model the decode mapped to. If the user
-      // has since corrected make/model, that text describes a different car and
-      // must not end up in this title. (Drafts from before provider_model_id
-      // existed have null here and simply get the plain model title.)
-      const decodedModelId =
-        typeof (data as any)?.provider_model_id === "string" ? (data as any).provider_model_id : null;
-      const decodedTrimApplies = decodedModelId !== null && decodedModelId === values.model_id;
-      const variantTextRaw = !decodedTrimApplies
-        ? ""
-        : typeof (data as any)?.variant_text === "string"
-          ? (data as any).variant_text.trim()
-          : typeof (data as any)?.provider_trim === "string"
-            ? (data as any).provider_trim.trim()
-            : "";
-      const variantForTitle =
-        selectedVariantName ||
-        (variantTextRaw && modelName && variantTextRaw.toLowerCase() !== modelName.toLowerCase()
-          ? variantTextRaw.toLowerCase().startsWith(modelName.toLowerCase())
-            ? variantTextRaw.slice(modelName.length).trim()
-            : variantTextRaw
-          : "");
-
-      const titleSuffix = sanitizeTitleSuffix(values.title_suffix);
-      const baseTitle = [makeName, variantForTitle ? joinModelAndVariant(modelName, variantForTitle) : modelName]
-        .filter(Boolean)
-        .join(" ")
-        .trim();
-      // The data.title fallback is already composed — never append the suffix
-      // onto it a second time.
-      const generatedTitle = baseTitle
-        ? composeListingTitle(baseTitle, titleSuffix)
-        : ((data as any)?.title ?? "");
+      // Brand, model and title (catalog names with fallbacks, the decoded trim,
+      // the sanitized suffix); the draft snapshot above uses the same helper.
+      const {
+        makeName,
+        modelName,
+        titleSuffix,
+        title: generatedTitle,
+      } = vehicleStepTitleFields({ values, makes, models, variants, data });
       const isNewListing = !(data as any).id;
 
       const nextFinancingType: FinancingType | null = nextDealType === "lease_takeover" ? null : ((data as any).financing_type ?? "cash");

@@ -52,6 +52,12 @@ export function toNumberOrUndefined(value: unknown): number | undefined {
   return parsed;
 }
 
+/** The Kaufpreis as Step 2 saves it: whole francs, or none for an empty field (the form shows 0 then). */
+export function cleanPurchasePriceChf(value: unknown): number | undefined {
+  const raw = toNumberOrUndefined(value) ?? 0;
+  return raw > 0 ? Math.round(raw) : undefined;
+}
+
 /**
  * A finite number, else undefined. Unlike toNumberOrUndefined, null and ""
  * stay undefined: a leasing field left empty in a draft must come back empty,

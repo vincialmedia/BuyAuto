@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { z } from "zod";
 import { useForm, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/router";
@@ -26,6 +25,7 @@ import { LeaseTakeoverOfferSection, type LeaseTakeoverOfferFormValues } from "./
 import { GarageLeasingOfferSection, type GarageLeasingOfferFormValues } from "./GarageLeasingOfferSection";
 import {
   toNumberOrUndefined,
+  cleanPurchasePriceChf,
   leasingOfferInputFromValues,
   completeLeasingOffer,
   wizardFinancingPatch,
@@ -196,8 +196,7 @@ export function DirectPurchaseFinancingDetails() {
 
         const takeoverPickupCanton = step1CantonCode ?? "XX";
 
-        const purchasePriceChfRaw = toNumberOrUndefined((values as any)?.purchase_price_chf) ?? 0;
-        const purchasePriceChfClean = purchasePriceChfRaw > 0 ? Math.round(purchasePriceChfRaw) : undefined;
+        const purchasePriceChfClean = cleanPurchasePriceChf((values as any)?.purchase_price_chf);
 
         const leaseTakeoverOffer =
           leaseTakeoverEnabledNow === true
@@ -236,10 +235,10 @@ export function DirectPurchaseFinancingDetails() {
 
       const leaseTakeoverEnabledNow = Boolean(values.lease_takeover_enabled);
 
-      const purchasePriceChf =
-        typeof values.purchase_price_chf === "number" && Number.isFinite(values.purchase_price_chf)
-          ? values.purchase_price_chf
-          : undefined;
+      // As «Weiter» and the sync above save it (none, not the form's 0, for an
+      // empty field): a draft saved while this step is open can reopen past it
+      // and be published from there.
+      const purchasePriceChf = cleanPurchasePriceChf(values.purchase_price_chf);
 
       const takeoverPickupCanton = step1CantonCode ?? "XX";
 

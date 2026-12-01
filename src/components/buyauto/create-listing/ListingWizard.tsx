@@ -28,6 +28,7 @@ import { GUEST_LISTING_DRAFT_KEY } from "@/lib/buyauto/guestListingDraft";
 import {
   computeResumeStep,
   createEmptyListingData,
+  DERIVED_STEP_KEYS,
   hasAnyUserInput,
   hasUnsavedStepInput,
   resumeStepForRestore,
@@ -563,6 +564,13 @@ export default function ListingWizard() {
   // Set by any input in the open step. A step keeps its input in its own form
   // until «Weiter», so a forward jump would drop it.
   const stepEditedRef = useRef(false);
+  // The open step's draft snapshot from the moment the seller first touched
+  // it (pointer or key): null while untouched, "unknown" if it couldn't be
+  // read then. Plan cards, switches and pickers change values without an
+  // input event; comparing with this snapshot catches them. Not compared with
+  // the saved data: a step shows some values differently from how «Weiter»
+  // saves them (an empty price as 0, say).
+  const stepBaselineRef = useRef<Partial<ListingData> | "unknown" | null>(null);
 
   const jumpToStep = useCallback(
     async (step: number) => {
@@ -572,15 +580,17 @@ export default function ListingWizard() {
         return;
       }
       if (step > furthestStep) return;
-      // Typed input, or values on screen that differ from the saved data
-      // (plan cards and switches fire no input event).
-      let live: Partial<ListingData> = {};
-      try {
-        live = (await Promise.resolve(draftSnapshotterRef.current?.() ?? {})) ?? {};
-      } catch {
-        live = {};
+      const baseline = stepBaselineRef.current;
+      let unsaved = stepEditedRef.current || baseline === "unknown";
+      if (!unsaved && baseline && baseline !== "unknown") {
+        try {
+          const live = (await Promise.resolve(draftSnapshotterRef.current?.() ?? {})) ?? {};
+          unsaved = hasUnsavedStepInput(live, baseline, DERIVED_STEP_KEYS);
+        } catch {
+          unsaved = true;
+        }
       }
-      if (stepEditedRef.current || hasUnsavedStepInput(live, data)) {
+      if (unsaved) {
         toast({
           title: "Erst speichern",
           description: "Mit «Weiter» übernimmst du deine Änderungen in diesem Schritt.",
@@ -589,7 +599,7 @@ export default function ListingWizard() {
       }
       setCurrentStep(step);
     },
-    [currentStep, data, furthestStep, toast]
+    [currentStep, furthestStep, toast]
   );
 
   const contextValue: WizardContextType = useMemo(
@@ -649,9 +659,10 @@ export default function ListingWizard() {
     }
   }, [currentStep, isLoadingFromQuery, storedFurthestStep]);
 
-  // A new step starts without unsaved input; the photo note ends after Step 4.
+  // A new step starts untouched; the photo note ends after Step 4.
   useEffect(() => {
     stepEditedRef.current = false;
+    stepBaselineRef.current = null;
     if (currentStep > 4) setLostGuestPhotos(false);
   }, [currentStep]);
 
@@ -1128,11 +1139,25 @@ export default function ListingWizard() {
     const markEdited = () => {
       stepEditedRef.current = true;
     };
+    // Capture phase: runs before the pointer or key changes anything.
+    const captureBaseline = () => {
+      if (stepBaselineRef.current !== null) return;
+      try {
+        const snapshot = draftSnapshotterRef.current?.() ?? {};
+        stepBaselineRef.current = snapshot instanceof Promise ? "unknown" : snapshot;
+      } catch {
+        stepBaselineRef.current = "unknown";
+      }
+    };
     el.addEventListener("input", markEdited, true);
     el.addEventListener("change", markEdited, true);
+    el.addEventListener("pointerdown", captureBaseline, true);
+    el.addEventListener("keydown", captureBaseline, true);
     return () => {
       el.removeEventListener("input", markEdited, true);
       el.removeEventListener("change", markEdited, true);
+      el.removeEventListener("pointerdown", captureBaseline, true);
+      el.removeEventListener("keydown", captureBaseline, true);
     };
   }, []);
   useEffect(() => {

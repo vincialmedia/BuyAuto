@@ -206,16 +206,30 @@ function normalizeStepValue(value: unknown): unknown {
 }
 
 /**
- * True when the open step shows input that isn't saved in the wizard data
- * yet: its live values (the step's draft snapshot) differ from the data. A
- * step keeps its input in its own form until «Weiter», so a progress-bar jump
- * forward would drop it. Covers click-only controls (plan cards, switches)
- * that fire no input event.
+ * Step 1's names and title, derived from make, model, variant and suffix
+ * (compared on their own) and from catalogs that can finish loading while
+ * the step is open.
  */
-export function hasUnsavedStepInput(live: Partial<ListingData>, saved: Partial<ListingData>): boolean {
+export const DERIVED_STEP_KEYS = ["brand", "model", "title"] as const;
+
+/**
+ * True when the open step's values (its draft snapshot) differ from an
+ * earlier snapshot of the same step. A step keeps its input in its own form
+ * until «Weiter», so a progress-bar jump forward would drop a change. Covers
+ * click-only controls (plan cards, switches, pickers) that fire no input
+ * event. Both sides come from the same snapshot, so values the step shows
+ * differently from how «Weiter» saves them compare equal.
+ */
+export function hasUnsavedStepInput(
+  live: Partial<ListingData>,
+  before: Partial<ListingData>,
+  ignoreKeys: readonly string[] = []
+): boolean {
   const liveRecord = live as Record<string, unknown>;
-  const savedRecord = saved as Record<string, unknown>;
-  return Object.keys(liveRecord).some(
-    (key) => JSON.stringify(normalizeStepValue(liveRecord[key])) !== JSON.stringify(normalizeStepValue(savedRecord[key]))
-  );
+  const beforeRecord = before as Record<string, unknown>;
+  return Array.from(new Set([...Object.keys(liveRecord), ...Object.keys(beforeRecord)]))
+    .filter((key) => !ignoreKeys.includes(key))
+    .some(
+      (key) => JSON.stringify(normalizeStepValue(liveRecord[key])) !== JSON.stringify(normalizeStepValue(beforeRecord[key]))
+    );
 }

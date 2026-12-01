@@ -3,7 +3,7 @@ import Head from "next/head";
 import { useRouter } from "next/router";
 import type { User } from "@supabase/supabase-js";
 import { isAuthApiError } from "@supabase/supabase-js";
-import { toast } from "sonner";
+import { toast } from "@/hooks/use-toast";
 import { Loader2, MailCheck } from "lucide-react";
 import AuthLayout from "@/components/buyauto/auth/AuthLayout";
 import { Button } from "@/components/ui/button";
@@ -129,10 +129,11 @@ export default function AuthConfirmPage() {
         // Used up: never sent again, also not by «Nochmals versuchen».
         link.tokenHash = null;
         // The link signs in its own account, replacing one this browser was
-        // signed in with: say so instead of switching silently.
+        // signed in with: say so instead of switching silently. Through
+        // use-toast, which keeps a toast fired before its Toaster has loaded.
         const previous = before.session?.user;
         if (previous && user && previous.id !== user.id && user.email) {
-          toast.info(`Du bist jetzt als ${user.email} angemeldet.`);
+          toast({ title: `Du bist jetzt als ${user.email} angemeldet.` });
         }
         await finish(link, user ?? null);
         return;

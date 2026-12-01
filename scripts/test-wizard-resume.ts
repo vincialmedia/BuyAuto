@@ -6,12 +6,15 @@ import assert from "node:assert/strict";
 import {
   computeResumeStep,
   createEmptyListingData,
+  DERIVED_STEP_KEYS,
   hasAnyUserInput,
   hasUnsavedStepInput,
   isWizardStepComplete,
   resumeStepForRestore,
   storedFurthestStep,
 } from "../src/components/buyauto/create-listing/wizardResume";
+import { joinModelAndVariant, vehicleStepTitleFields } from "../src/components/buyauto/create-listing/step1/vehicleTitle";
+import { cleanPurchasePriceChf } from "../src/components/buyauto/create-listing/step2/directPurchaseFinancingSchema";
 import type { ListingData } from "../src/lib/buyauto/types";
 
 type Draft = Partial<ListingData> & { [key: string]: unknown };
@@ -170,8 +173,9 @@ assert.equal(hasAnyUserInput(createEmptyListingData()), false);
 assert.equal(hasAnyUserInput({ ...createEmptyListingData(), furthest_step: 4 }), false);
 assert.equal(hasAnyUserInput(complete as ListingData), true);
 
-// Progress-bar forward jumps: input on screen that isn't saved yet blocks them.
-const step3Snapshot = {
+// Progress-bar forward jumps: the open step's snapshot against its snapshot
+// from when the seller first touched the step. A change on screen blocks.
+const step3Before = {
   price_plan: "extended",
   plan_choice_v2: true,
   premium: false,
@@ -180,15 +184,24 @@ const step3Snapshot = {
   donation_amount_chf: 1,
   price_paid_chf: 51,
 } as Partial<ListingData>;
-const saved = { ...complete, price_paid_chf: 51 } as Partial<ListingData>;
-assert.equal(hasUnsavedStepInput(step3Snapshot, saved), false);
-assert.equal(hasUnsavedStepInput({ ...step3Snapshot, price_plan: "unlimited" }, saved), true); // plan card click
-assert.equal(hasUnsavedStepInput({ ...step3Snapshot, donation_enabled: false, donation_amount_chf: 0 }, saved), true); // switch
-assert.equal(hasUnsavedStepInput({ ...step3Snapshot, premium: true }, saved), true);
-// Step 1's snapshot holds form values: empty, null and missing count as the same, numbers also as text.
-const step1Snapshot = { vin: "", variant_id: "", title_suffix: "", km: "48000", year: 2020, provider_make: null, location: "Zürich" } as never;
-assert.equal(hasUnsavedStepInput(step1Snapshot, { ...complete, vin: null, variant_id: null, title_suffix: null } as never), false);
-assert.equal(hasUnsavedStepInput({ ...(step1Snapshot as object), location: "Bern" } as never, complete), true);
+assert.equal(hasUnsavedStepInput({ ...step3Before }, step3Before), false);
+assert.equal(hasUnsavedStepInput({ ...step3Before, price_plan: "unlimited" }, step3Before), true); // plan card click
+assert.equal(hasUnsavedStepInput({ ...step3Before, donation_enabled: false, donation_amount_chf: 0 }, step3Before), true); // switch
+assert.equal(hasUnsavedStepInput({ ...step3Before, premium: true }, step3Before), true);
+// A key that only one side has counts too.
+assert.equal(hasUnsavedStepInput({ price_plan: "extended" } as never, { price_plan: "extended", premium: true } as never), true);
+// Empty, null and missing count as the same, numbers also as text.
+const step1Before = { vin: "", variant_id: "", title_suffix: "", km: "48000", year: 2020, provider_make: null, location: "Zürich" } as never;
+assert.equal(
+  hasUnsavedStepInput({ vin: null, variant_id: undefined, title_suffix: null, km: 48000, year: "2020", location: "Zürich" } as never, step1Before),
+  false
+);
+assert.equal(hasUnsavedStepInput({ ...(step1Before as object), location: "Bern" } as never, step1Before), true);
+// Brand, model and title can change while the catalogs load; their sources still count.
+const named = { make_id: "m-audi", model_id: "m-a4", brand: "Audi", model: "A4", title: "Audi A4" } as never;
+assert.equal(hasUnsavedStepInput({ ...(named as object), title: "Audi A4 40 TDI" } as never, named, DERIVED_STEP_KEYS), false);
+assert.equal(hasUnsavedStepInput({ ...(named as object), title: "Audi A4 40 TDI" } as never, named), true);
+assert.equal(hasUnsavedStepInput({ ...(named as object), model_id: "m-a6" } as never, named, DERIVED_STEP_KEYS), true);
 // Nested offers compare by value, not by key order or empty fields.
 const offer = { enabled: true, lessor_name: "Bank", interest_rate_pct: 3.9, km_options: [10000] };
 assert.equal(
@@ -196,6 +209,51 @@ assert.equal(
   false
 );
 assert.equal(hasUnsavedStepInput({ leasing_offer: { ...offer, interest_rate_pct: 4.1 } } as never, { leasing_offer: offer } as never), true);
-assert.equal(hasUnsavedStepInput({}, complete), false);
+assert.equal(hasUnsavedStepInput({}, {}), false);
+
+// Step 2's Kaufpreis as the sync, the draft snapshot and «Weiter» save it: the
+// form shows 0 for an empty field, the data holds no price.
+for (const empty of [0, undefined, null, "", Number.NaN, -100]) {
+  assert.equal(cleanPurchasePriceChf(empty), undefined, String(empty));
+}
+assert.equal(cleanPurchasePriceChf(24990.4), 24990);
+assert.equal(cleanPurchasePriceChf("25000"), 25000);
+
+// Step 1's brand, model and title, the same for «Weiter» and the draft snapshot.
+const makes = [{ id: "m-audi", name: "Audi" }];
+const models = [
+  { id: "m-a4", name: "A4" },
+  { id: "m-a6", name: "A6" },
+];
+const variants = [{ id: "v-40", name: "40 TDI" }];
+const decoded: Draft = { provider_model_id: "m-a4", variant_text: "A4 40 TDI quattro" };
+const titleOf = (values: Parameters<typeof vehicleStepTitleFields>[0]["values"], data: Draft = decoded) =>
+  vehicleStepTitleFields({ values, makes, models, variants, data }).title;
+// A catalog variant wins.
+assert.equal(titleOf({ make_id: "m-audi", model_id: "m-a4", variant_id: "v-40" }), "Audi A4 40 TDI");
+// Otherwise the decoded trim, without a leading repeat of the model.
+assert.equal(titleOf({ make_id: "m-audi", model_id: "m-a4" }), "Audi A4 40 TDI quattro");
+// A corrected model drops the decoded trim.
+assert.equal(titleOf({ make_id: "m-audi", model_id: "m-a6" }), "Audi A6");
+// The suffix is sanitized and joined with " | ".
+const withSuffix = vehicleStepTitleFields({
+  values: { make_id: "m-audi", model_id: "m-a6", title_suffix: "  Frisch ab MFK | " },
+  makes,
+  models,
+  variants,
+  data: {},
+});
+assert.deepEqual([withSuffix.titleSuffix, withSuffix.title], ["Frisch ab MFK", "Audi A6 | Frisch ab MFK"]);
+// Catalogs not loaded (yet): the names already in the data.
+assert.deepEqual(
+  vehicleStepTitleFields({ values: { make_id: "m-audi", model_id: "m-a4" }, makes: [], models: [], variants: [], data: { brand: "Audi", model: "A4" } }),
+  { makeName: "Audi", modelName: "A4", titleSuffix: "", title: "Audi A4" }
+);
+// No names at all: the stored title, which already holds its suffix.
+assert.equal(
+  vehicleStepTitleFields({ values: { title_suffix: "MFK" }, makes: [], models: [], variants: [], data: { title: "Audi A4 | MFK" } }).title,
+  "Audi A4 | MFK"
+);
+assert.equal(joinModelAndVariant("AMG G 63", "G 63 4MATIC"), "AMG G 63 4MATIC");
 
 console.log("test-wizard-resume: all checks passed");
