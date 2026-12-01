@@ -55,7 +55,7 @@
 3. Links to brand pages are gated on the brand indexing rule at build or request time (`getIndexableBrandPages` / `indexableBrandPagesFor` in `src/services/brandIndexingService.ts`, server-only because the 30-day grace period reads ended listings with the service-role key), so a noindex brand page is never linked.
 4. No link blocks or lists of keyword links.
 5. No orphan pages. If nothing should link to a page, it shouldn't be indexable.
-6. Anchor text follows the page map, header and footer included. An anchor that is only the head term, «Leasingübernahme» or a variant such as «Leasing übernehmen» or «Leasingvertrag übernehmen», links to `/`. The guide `/leasinguebernahme` gets process anchors («So funktioniert eine Übernahme», «Ablauf einer Leasingübernahme»), and the hub keeps its offer anchors («Leasingübernahmen», «Leasingübernahme-Angebote»).
+6. Anchor text follows the page map, header and footer included. An anchor that is only the head term, «Leasingübernahme» or a variant such as «Leasing übernehmen» or «Leasingvertrag übernehmen», links to `/`. Links to the guide `/leasinguebernahme` name the process or the guide, for example «So funktioniert eine Leasingübernahme» (its H1), «So funktioniert eine Übernahme», «Ablauf einer Leasingübernahme» or «Ratgeber zur Leasingübernahme»; its breadcrumb name is «Ratgeber». Header and footer repeat on every page, so their guide link is a process anchor («So funktioniert eine Übernahme»). The hub keeps its offer anchors («Leasingübernahmen», «Leasingübernahme-Angebote»).
 
 ## Performance
 
