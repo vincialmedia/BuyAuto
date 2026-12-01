@@ -18,11 +18,12 @@ function formatAmount(value: number): string {
   return Number.isInteger(value) ? formatChf(value) : formatChfRappen(value);
 }
 
-function Fact({ label, value }: { label: string; value: string }) {
+function Fact({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-neutral-500">{label}</dt>
       <dd className="mt-0.5 text-sm font-semibold text-neutral-900 break-words">{value}</dd>
+      {note ? <dd className="text-xs text-neutral-500">{note}</dd> : null}
     </div>
   );
 }
@@ -121,7 +122,7 @@ export function LeasingCard({ terms, interactive = false, className }: LeasingCa
               max={model.stepCount}
               step={1}
               onValueChange={(v) => setStepClamped(v[0] ?? 0)}
-              aria-labelledby={sliderLabelId}
+              thumbAriaLabelledBy={sliderLabelId}
               thumbAriaValueText={formatAmount(quote.downPaymentChf)}
             />
             <StepButton label="Mehr Anzahlung" disabled={step >= model.stepCount} onClick={() => setStepClamped(step + 1)}>
@@ -136,12 +137,25 @@ export function LeasingCard({ terms, interactive = false, className }: LeasingCa
       )}
 
       <div className="mt-6">
-        <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
-          {isExample ? "Rechnungsbeispiel" : "Deine Berechnung"}
-        </p>
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+            {isExample ? "Rechnungsbeispiel" : "Deine Berechnung"}
+          </p>
+          {!isExample && (
+            <button
+              type="button"
+              onClick={() => setStepClamped(0)}
+              className="text-xs font-medium text-neutral-700 underline underline-offset-4 hover:text-neutral-900"
+            >
+              Zum Rechnungsbeispiel
+            </button>
+          )}
+        </div>
         <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-4">
           <Fact label="Barzahlungspreis" value={formatAmount(terms.priceChf)} />
-          {quote.firstRateChf !== null && <Fact label="1. grosse Rate" value={formatChfRappen(quote.firstRateChf)} />}
+          {quote.firstRateChf !== null && (
+            <Fact label="1. grosse Rate" value={formatChfRappen(quote.firstRateChf)} note="Anzahlung und 1. Monatsrate" />
+          )}
           <Fact label="Restwert" value={formatAmount(quote.residualChf)} />
           <Fact label="Kaution" value={quote.depositChf > 0 ? formatAmount(quote.depositChf) : "Keine"} />
           <Fact label="Vollkasko" value={VOLLKASKO_LABEL[quote.vollkasko]} />
@@ -160,7 +174,8 @@ export function LeasingCard({ terms, interactive = false, className }: LeasingCa
             So wird gerechnet
           </summary>
           <p className="mt-2 leading-relaxed">
-            Anzahlung, Raten und der Restwert am Vertragsende ergeben zusammen, auf heute abgezinst, den
+            Laufzeit, Fahrleistung, Restwert und Zins bleiben wie im Rechnungsbeispiel der Leasinggesellschaft; du
+            wählst nur die Anzahlung. Anzahlung, Raten und der Restwert am Vertragsende ergeben zusammen, auf heute abgezinst, den
             Barzahlungspreis, wie im Rechnungsbeispiel. Zahlst du mehr an, sinkt die Rate entsprechend. Abgezinst wird
             mit dem Zins, der in den Zahlen des Rechnungsbeispiels steckt; die Rate ist auf den Rappen aufgerundet.
           </p>

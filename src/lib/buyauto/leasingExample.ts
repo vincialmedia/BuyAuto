@@ -39,9 +39,9 @@ export type VollkaskoOption = (typeof VOLLKASKO_OPTIONS)[number];
 
 /** What the example says about Vollkasko (SECO: inkl. or exkl. Vollkaskoversicherung), shown after «Vollkasko». */
 export const VOLLKASKO_LABEL: Record<VollkaskoOption, string> = {
-  required_not_included: "Obligatorisch, nicht inbegriffen",
-  not_included: "Nicht inbegriffen",
-  included: "Inbegriffen",
+  required_not_included: "Obligatorisch, nicht in der Rate inbegriffen",
+  not_included: "Nicht in der Rate inbegriffen",
+  included: "In der Rate inbegriffen",
 };
 
 export interface LeasingTerms {
@@ -193,7 +193,7 @@ export function leasingOfferIssues(input: LeasingOfferInput): LeasingOfferIssue[
   } else if (first > 0 && monthly !== null && monthly > 0 && first < monthly) {
     issues.push({
       field: "first_rate_chf",
-      message: "Kleiner als die Leasingrate. Ohne 1. grosse Rate das Feld leer lassen",
+      message: "Die 1. grosse Rate ist kleiner als die Leasingrate. Ohne 1. grosse Rate das Feld leer lassen",
     });
   }
 
@@ -212,7 +212,7 @@ export function leasingOfferIssues(input: LeasingOfferInput): LeasingOfferIssue[
   }
 
   if (!isVollkaskoOption(input.vollkasko)) {
-    issues.push({ field: "vollkasko", message: "Bitte wählen" });
+    issues.push({ field: "vollkasko", message: "Vollkasko: bitte wählen" });
   }
 
   // Cross-checks once every figure is there.

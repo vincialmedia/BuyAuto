@@ -67,12 +67,13 @@ function FieldError({ error }: { error: unknown }) {
 function NumberField(props: {
   id: string;
   label: string;
+  hint?: string;
   register: UseFormRegister<any>;
   error: unknown;
   prefix?: string;
   suffix?: string;
 }) {
-  const { id, label, register, error, prefix, suffix } = props;
+  const { id, label, hint, register, error, prefix, suffix } = props;
   return (
     <div className="space-y-2">
       <Label htmlFor={id} className="text-sm font-medium text-neutral-700">
@@ -94,6 +95,7 @@ function NumberField(props: {
           <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-neutral-500">{suffix}</span>
         ) : null}
       </div>
+      {hint ? <p className="text-xs text-neutral-500">{hint}</p> : null}
       <FieldError error={error} />
     </div>
   );
@@ -114,8 +116,8 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
   const rateNote =
     terms && rateCheck && !rateCheck.fits && !rateCheck.fitsInArrears
       ? rateCheck.impliedPct !== null
-        ? `Kontrolle: Die Beträge ergeben ${formatPercent(rateCheck.impliedPct)} Zins, eingetragen sind ${formatPercent(terms.effectiveRatePct)}. Stimmt das mit der Offerte?`
-        : "Kontrolle: Zu diesen Beträgen passt kein Zins. Stimmt das mit der Offerte?"
+        ? `Kontrolle: Die Beträge ergeben ${formatPercent(rateCheck.impliedPct)} Zins, eingetragen sind ${formatPercent(terms.effectiveRatePct)}. Steht der Zins so in der Offerte, lass ihn so. Sonst prüf die 1. grosse Rate und die Beträge.`
+        : "Kontrolle: Zu diesen Beträgen passt kein Zins. Steht der Zins so in der Offerte, lass ihn so. Sonst prüf die 1. grosse Rate und die Beträge."
       : null;
 
   return (
@@ -181,6 +183,7 @@ export function GarageLeasingOfferSection<T extends GarageLeasingOfferFormValues
             <NumberField
               id="leasing_first_rate_chf"
               label="1. grosse Rate (optional)"
+              hint="Inkl. 1. Monatsrate und Sonderzahlung"
               prefix="CHF"
               register={anyRegister}
               error={anyErrors.leasing_first_rate_chf}
