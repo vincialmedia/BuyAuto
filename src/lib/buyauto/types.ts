@@ -12,14 +12,28 @@ export interface LeaseTakeoverOffer {
   pickup_canton_code: string;
 }
 
+/**
+ * Garage leasing offer (financing_type 'leasing'), or the carrier of a
+ * Leasingübernahme offer on a Direktkauf (enabled false, rate and terms 0).
+ * What a complete offer needs before BuyAuto shows a rate: leasingExample.ts.
+ */
 export interface LeasingOffer {
   enabled: boolean;
+  /** Effektiver Jahreszins in percent, from the lessor's offer. */
   interest_rate_pct: number;
+  /** Minimum Anzahlung in percent of the price, paid with the first rate. */
   down_payment_pct: number;
   no_down_payment: boolean;
   min_term_months: number;
   max_term_months: number;
   km_options?: number[];
+  /** Firma der Leasinggesellschaft; required for an enabled offer. */
+  lessor_name?: string;
+  /** Restwert in percent of the price for the example (longest term, fewest km), from the lessor's offer. */
+  example_residual_pct?: number;
+  /** The lessor requires Vollkasko insurance; the example then says so. */
+  vollkasko_required?: boolean;
+  /** Superseded by example_residual_pct; older rows may still carry it. */
   residual_pct_adjustment_pp?: number;
   lease_takeover_offer?: LeaseTakeoverOffer;
 }

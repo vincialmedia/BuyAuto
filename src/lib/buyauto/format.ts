@@ -34,6 +34,11 @@ export function formatChfRange(min: number, max: number): string {
   return `CHF ${formatSwissInt(min)}–${formatSwissInt(max)}`;
 }
 
+/** 3.9 -> "3.90 %", (10, 0) -> "10 %". Point as the decimal separator, as in Swiss German. */
+export function formatPercent(value: number, decimals = 2): string {
+  return `${value.toFixed(decimals)} %`;
+}
+
 /** German count noun: 1 -> singular, everything else -> plural. */
 export function pluralize(count: number, singular: string, plural: string): string {
   return count === 1 ? singular : plural;

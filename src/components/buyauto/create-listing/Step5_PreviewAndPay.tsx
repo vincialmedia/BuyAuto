@@ -23,7 +23,9 @@ import type { PaymentIntent } from "@stripe/stripe-js";
 import { supabase } from "@/integrations/supabase/client";
 import { useRouter } from "next/router";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { estimateTeaserMonthlyRateChf } from "@/lib/buyauto/leasingMath";
+import { leasingTermsFromOffer } from "@/lib/buyauto/leasingExample";
+import { formatPercent } from "@/lib/buyauto/format";
+import { LeasingOfferSummary } from "./LeasingOfferSummary";
 import { contractEndDateForListingWrite } from "@/lib/buyauto/contractEndDate";
 import type { Tables } from "@/integrations/supabase/types";
 import {
@@ -451,42 +453,22 @@ export default function Step5_PreviewAndPay() {
             value: typeof purchasePriceForDisplayChf === "number" ? `CHF ${purchasePriceForDisplayChf.toLocaleString("de-CH")}` : "-",
           },
           ...(financingType === "leasing"
-            ? [
-                ...(typeof (leasingOffer as any)?.interest_rate_pct === "number"
-                  ? [{ label: "Zinssatz", value: `${(leasingOffer as any).interest_rate_pct}%` }]
-                  : []),
-                ...((leasingOffer as any)?.no_down_payment === true
-                  ? [{ label: "Anzahlung", value: "Keine Anzahlung" }]
-                  : typeof (leasingOffer as any)?.down_payment_pct === "number"
-                    ? [{ label: "Anzahlung", value: `${(leasingOffer as any).down_payment_pct}%` }]
-                    : []),
-                ...(typeof (leasingOffer as any)?.min_term_months === "number" || typeof (leasingOffer as any)?.max_term_months === "number"
+            ? (() => {
+                const terms = leasingTermsFromOffer(leasingOffer);
+                return terms
                   ? [
+                      { label: "Leasinggesellschaft", value: terms.lessorName },
+                      { label: "Effektiver Jahreszins", value: formatPercent(terms.effectiveRatePct) },
                       {
                         label: "Laufzeit",
                         value:
-                          typeof (leasingOffer as any)?.min_term_months === "number" && typeof (leasingOffer as any)?.max_term_months === "number"
-                            ? `${(leasingOffer as any).min_term_months}–${(leasingOffer as any).max_term_months} Monate`
-                            : typeof (leasingOffer as any)?.min_term_months === "number"
-                              ? `${(leasingOffer as any).min_term_months} Monate`
-                              : typeof (leasingOffer as any)?.max_term_months === "number"
-                                ? `${(leasingOffer as any).max_term_months} Monate`
-                                : "-",
+                          terms.minTermMonths === terms.maxTermMonths
+                            ? `${terms.maxTermMonths} Monate`
+                            : `${terms.minTermMonths}–${terms.maxTermMonths} Monate`,
                       },
                     ]
-                  : []),
-                ...(Array.isArray((leasingOffer as any)?.km_options) && (leasingOffer as any).km_options.length > 0
-                  ? [
-                      {
-                        label: "KM-Optionen",
-                        value: ((leasingOffer as any).km_options as number[])
-                          .filter((n) => typeof n === "number" && Number.isFinite(n))
-                          .map((n) => `${n.toLocaleString("de-CH")} km/Jahr`)
-                          .join(", "),
-                      },
-                    ]
-                  : []),
-              ]
+                  : [{ label: "Leasing", value: "Angaben unvollständig" }];
+              })()
             : []),
         ];
 
@@ -504,36 +486,6 @@ export default function Step5_PreviewAndPay() {
     if (typeof takeoverMonthlyRateChf !== "number") return null;
     return `Leasingübernahme: CHF ${takeoverMonthlyRateChf.toLocaleString("de-CH")} / Monat`;
   }, [dealType, takeoverMonthlyRateChf, takeoverOfferEnabled]);
-
-  const leasingTeaser = useMemo(() => {
-    if (dealType === "direct_purchase" && financingType === "leasing" && purchasePriceForDisplayChf && data.year && data.km && leasingOffer) {
-        const interestRatePct = getNumber(leasingOffer.interest_rate_pct);
-        const minTermMonths = getNumber(leasingOffer.min_term_months) ?? 60;
-        const noDownPayment = leasingOffer.no_down_payment === true;
-        const downPaymentPct = noDownPayment ? 0 : getNumber(leasingOffer.down_payment_pct) ?? 5;
-        const residualAdj = getNumber(leasingOffer.residual_pct_adjustment_pp);
-
-        const canEstimate =
-          typeof purchasePriceForDisplayChf === "number" &&
-          typeof data.year === "number" &&
-          typeof data.km === "number" &&
-          typeof interestRatePct === "number";
-
-        if (canEstimate) {
-          const teaser = estimateTeaserMonthlyRateChf({
-            priceChf: purchasePriceForDisplayChf,
-            year: Number(data.year),
-            mileageKm: Number(data.km),
-            interestRatePct: interestRatePct!,
-            residualPctAdjustmentPp: residualAdj,
-            termMonths: minTermMonths,
-            downPaymentPct,
-          });
-          return teaser;
-        }
-    }
-    return null;
-  }, [dealType, financingType, purchasePriceForDisplayChf, data.year, data.km, leasingOffer]);
 
   useEffect(() => {
     setMounted(true);
@@ -1337,42 +1289,7 @@ export default function Step5_PreviewAndPay() {
                   <div className="space-y-6">
                     {/* Leasing Conditions Block */}
                     {dealType === "direct_purchase" && financingType === "leasing" && leasingOffer && (
-                      <div className="bg-neutral-50 rounded-2xl p-5 border border-neutral-100">
-                        <div className="flex justify-between items-baseline mb-4">
-                          <h4 className="font-semibold text-neutral-900 text-sm">Leasing-Konditionen</h4>
-                          {leasingTeaser && leasingTeaser > 0 && (
-                            <span className="text-sm font-medium text-neutral-900">
-                              ab CHF {leasingTeaser.toLocaleString('de-CH')} / Monat
-                            </span>
-                          )}
-                        </div>
-                        <div className="grid grid-cols-1 gap-y-2 text-sm">
-                          <div className="flex justify-between">
-                            <span className="text-neutral-500">Zinssatz</span>
-                            <span className="text-neutral-900">{leasingOffer.interest_rate_pct}%</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-neutral-500">Anzahlung</span>
-                            <span className="text-neutral-900">
-                              {leasingOffer.no_down_payment ? "Keine Anzahlung" : `${leasingOffer.down_payment_pct}%`}
-                            </span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-neutral-500">Laufzeit</span>
-                            <span className="text-neutral-900">
-                              {leasingOffer.min_term_months}–{leasingOffer.max_term_months} Monate
-                            </span>
-                          </div>
-                          {leasingOffer.km_options && leasingOffer.km_options.length > 0 && (
-                            <div className="flex justify-between">
-                              <span className="text-neutral-500">KM-Optionen</span>
-                              <span className="text-neutral-900 text-right max-w-[50%] truncate">
-                                {leasingOffer.km_options.map(k => `${(k/1000).toFixed(0)}k`).join(', ')}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                      <LeasingOfferSummary offer={leasingOffer} priceChf={purchasePriceForDisplayChf} />
                     )}
 
                     {/* Lease Takeover Offer Block */}

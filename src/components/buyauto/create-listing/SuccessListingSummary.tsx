@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
-import { estimateTeaserMonthlyRateChf } from "@/lib/buyauto/leasingMath";
+import { LeasingOfferSummary } from "./LeasingOfferSummary";
 import { cantons } from "@/lib/buyauto/data";
 
 type SellerType = "private" | "garage";
@@ -141,67 +141,6 @@ function getCantonName(code: string): string {
   return cantons[normalized] ?? normalized;
 }
 
-function getPrimaryPricing(args: {
-  variant: SummaryVariant;
-  purchasePriceChf: number | null;
-  pricePerMonthChf: number | null;
-  year: number | null;
-  mileageKm: number | null;
-  leasingOffer: LeasingOfferShape | null;
-}): { primary: { label: string; value: string }; secondary?: { label: string; value: string } } {
-  const { variant, purchasePriceChf, pricePerMonthChf, year, mileageKm, leasingOffer } = args;
-
-  if (variant === "lease_takeover") {
-    return {
-      primary: { label: "Monatliche Rate", value: pricePerMonthChf ? `${formatChf(pricePerMonthChf)} / Monat` : "-" },
-    };
-  }
-
-  if (variant === "direct_purchase_cash") {
-    return { primary: { label: "Kaufpreis", value: formatChf(purchasePriceChf) } };
-  }
-
-  if (variant === "direct_purchase_leasing") {
-    const primary = { label: "Kaufpreis", value: formatChf(purchasePriceChf) };
-
-    const offer = leasingOffer ?? null;
-    const interestRatePct = getNumber(offer?.interest_rate_pct);
-    const minTermMonths = getNumber(offer?.min_term_months) ?? 60;
-    const noDownPayment = offer?.no_down_payment === true;
-    const downPaymentPct = noDownPayment ? 0 : getNumber(offer?.down_payment_pct) ?? 5;
-    const residualAdj = getNumber(offer?.residual_pct_adjustment_pp);
-
-    const canEstimate =
-      typeof purchasePriceChf === "number" &&
-      typeof year === "number" &&
-      typeof mileageKm === "number" &&
-      typeof interestRatePct === "number";
-
-    if (canEstimate) {
-      const teaser = estimateTeaserMonthlyRateChf({
-        priceChf: purchasePriceChf,
-        year,
-        mileageKm,
-        interestRatePct,
-        residualPctAdjustmentPp: residualAdj,
-        termMonths: minTermMonths,
-        downPaymentPct,
-      });
-
-      if (typeof teaser === "number" && Number.isFinite(teaser) && teaser > 0) {
-        return {
-          primary,
-          secondary: { label: "Leasing ab", value: `CHF ${teaser.toLocaleString("de-CH")} / Monat` },
-        };
-      }
-    }
-
-    return { primary };
-  }
-
-  return { primary: { label: "Preis", value: "-" } };
-}
-
 export function SuccessListingSummary({ listing, sellerType, planLabel }: SuccessListingSummaryProps) {
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -252,36 +191,6 @@ export function SuccessListingSummary({ listing, sellerType, planLabel }: Succes
     }
     // cash only -> blank
   }
-
-  // Leasing calculator teaser
-  const leasingTeaser = useMemo(() => {
-    if (variant === "direct_purchase_leasing" && purchasePriceChf && year && mileageKm && leasingOffer) {
-        const interestRatePct = getNumber(leasingOffer.interest_rate_pct);
-        const minTermMonths = getNumber(leasingOffer.min_term_months) ?? 60;
-        const noDownPayment = leasingOffer.no_down_payment === true;
-        const downPaymentPct = noDownPayment ? 0 : getNumber(leasingOffer.down_payment_pct) ?? 5;
-        const residualAdj = getNumber(leasingOffer.residual_pct_adjustment_pp);
-
-        const canEstimate =
-          typeof purchasePriceChf === "number" &&
-          typeof year === "number" &&
-          typeof mileageKm === "number" &&
-          typeof interestRatePct === "number";
-
-        if (canEstimate) {
-          return estimateTeaserMonthlyRateChf({
-            priceChf: purchasePriceChf,
-            year,
-            mileageKm,
-            interestRatePct: interestRatePct!,
-            residualPctAdjustmentPp: residualAdj,
-            termMonths: minTermMonths,
-            downPaymentPct,
-          });
-        }
-    }
-    return null;
-  }, [variant, purchasePriceChf, year, mileageKm, leasingOffer]);
 
   const sections = useMemo(() => {
     const out: Array<{ title: string; rows: Array<{ label: string; value: string }> }> = [];
@@ -424,42 +333,7 @@ export function SuccessListingSummary({ listing, sellerType, planLabel }: Succes
           <div className="space-y-6">
              {/* Leasing Conditions */}
              {variant === "direct_purchase_leasing" && leasingOffer && (
-                <div className="bg-neutral-50 rounded-2xl p-5 border border-neutral-100">
-                  <div className="flex justify-between items-baseline mb-4">
-                    <h4 className="font-semibold text-neutral-900 text-sm">Leasing-Konditionen</h4>
-                    {leasingTeaser && leasingTeaser > 0 && (
-                      <span className="text-sm font-medium text-neutral-900">
-                        ab CHF {leasingTeaser.toLocaleString('de-CH')} / Monat
-                      </span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 gap-y-2 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-neutral-500">Zinssatz</span>
-                      <span className="text-neutral-900">{getNumber(leasingOffer.interest_rate_pct)}%</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-neutral-500">Anzahlung</span>
-                      <span className="text-neutral-900">
-                        {leasingOffer.no_down_payment ? "Keine Anzahlung" : `${getNumber(leasingOffer.down_payment_pct)}%`}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-neutral-500">Laufzeit</span>
-                      <span className="text-neutral-900">
-                        {getNumber(leasingOffer.min_term_months)}–{getNumber(leasingOffer.max_term_months)} Monate
-                      </span>
-                    </div>
-                    {leasingOffer.km_options && leasingOffer.km_options.length > 0 && (
-                      <div className="flex justify-between">
-                        <span className="text-neutral-500">KM-Optionen</span>
-                        <span className="text-neutral-900 text-right max-w-[50%] truncate">
-                          {leasingOffer.km_options.filter((k: number) => typeof k === 'number').map((k: number) => `${(k/1000).toFixed(0)}k`).join(', ')}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
+                <LeasingOfferSummary offer={leasingOffer} priceChf={purchasePriceChf} />
              )}
 
              {/* Lease Takeover Offer */}

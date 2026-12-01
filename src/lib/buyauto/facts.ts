@@ -342,6 +342,42 @@ export const KKG = {
   },
 } as const;
 
+// ── Leasing offers of garages: Höchstzinssatz and Rechnungsbeispiel ────────
+
+/**
+ * Höchstzinssatz for leasing contracts (Art. 11 KKG): Art. 1 Abs. 1 of the
+ * EJPD ordinance, Fassung vom 20.10.2025, in force since 1.1.2026 (AS 2025 698).
+ * It caps the effective annual rate (Art. 9 Abs. 2 lit. b KKG). The garage
+ * offer form does not accept a higher effective rate. Checked 1.12.2026.
+ */
+export const LEASING_MAX_EFFECTIVE_RATE = {
+  pct: 10,
+  source: {
+    title: "Verordnung des EJPD über den Höchstzinssatz für Konsumkredite, SR 221.214.111, Art. 1",
+    url: "https://www.fedlex.admin.ch/eli/cc/2021/791/de",
+    stand: "Stand am 1. Januar 2026",
+  },
+} as const;
+
+/**
+ * What an ad with a leasing rate states, per KS/CS Kommunikation Schweiz
+ * (applying Art. 3 Abs. 1 lit. l and n UWG): mandatory are the Kaufpreis, the
+ * 1. grosse Rate (if any), the Leasingrate ab dem 2. Monat, the Laufzeit, the
+ * effektiver Jahreszins, the Firma des Leasinggebers and the
+ * Überschuldungshinweis; recommended are the km per year and the note on
+ * obligatory Vollkasko insurance. The two sentences are verbatim from the
+ * document's wording proposal. Checked 1.12.2026.
+ */
+export const LEASING_AD_RULES = {
+  overindebtednessQuote: "Die Kreditvergabe ist verboten, falls sie zur Überschuldung des Leasingnehmers führt.",
+  vollkaskoQuote: "Vollkaskoversicherung obligatorisch.",
+  source: {
+    title: "KS/CS Kommunikation Schweiz, Mitgliederinformation «Pflichtangaben bei der Werbung mit einem Leasingzinssatz»",
+    url: "https://www.agvs-upsa.ch/system/files/agvs/News/2020/20200423_Leasing/formulierungsvorschlag_kommunikation_schweiz.pdf",
+    stand: "15. November 2019",
+  },
+} as const;
+
 // ── The founder's own takeover (F8) ────────────────────────────────────────
 
 /**

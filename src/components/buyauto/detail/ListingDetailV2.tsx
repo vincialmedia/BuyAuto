@@ -25,7 +25,8 @@ import type { LeasingCalculatorProps } from "@/components/buyauto/detail/Leasing
 import { cn } from "@/lib/utils";
 import { GarageMiniBanner } from "@/components/buyauto/detail/GarageMiniBanner";
 import { hasNewLeasingFinancing, KAUFART_LABEL, kaufartOf } from "@/lib/buyauto/kaufart";
-import { formatChf, formatSwissInt, pluralize } from "@/lib/buyauto/format";
+import { formatChf, formatChfRappen, formatSwissInt, pluralize } from "@/lib/buyauto/format";
+import { leasingExample, leasingExampleSentences, leasingTermsFromOffer } from "@/lib/buyauto/leasingExample";
 
 const LeasingCalculator = dynamic<LeasingCalculatorProps>(
   () => import("@/components/buyauto/detail/LeasingCalculator").then((m) => m.LeasingCalculator),
@@ -93,7 +94,6 @@ export function ListingDetailV2({
   images,
   isOwnerPreview,
   garage,
-  teaserMonthlyLabel,
   purchasePriceChf,
   brandPage = null,
   childrenBelowFold,
@@ -103,7 +103,6 @@ export function ListingDetailV2({
   images: string[];
   isOwnerPreview: boolean;
   garage: GaragePublicInfo | null;
-  teaserMonthlyLabel: string | null;
   purchasePriceChf: number | null;
   /** Indexable brand page of a Leasingübernahme; the link is server-rendered. */
   brandPage?: { slug: string; name: string } | null;
@@ -127,9 +126,12 @@ export function ListingDetailV2({
       ? ((leasingOffer as unknown as { lease_takeover_offer?: any | null }).lease_takeover_offer ?? null)
       : null;
 
-  // "Leasing" (new-leasing financing on a Direktkauf) keeps its current handling:
-  // a Leasing chip, the teaser line and the calculator.
+  // "Leasing" (new-leasing financing on a Direktkauf): a Leasing chip, and with a
+  // complete offer the Rechnungsbeispiel (server HTML) and the calculator.
   const hasLeasing = !isTakeover && hasNewLeasingFinancing(listing);
+  const leasingTerms = hasLeasing ? leasingTermsFromOffer(leasingOffer) : null;
+  const leasingExampleQuote =
+    leasingTerms && typeof purchasePriceChf === "number" ? leasingExample(leasingTerms, purchasePriceChf) : null;
 
   // Leasingübernahme facts: effective values from the listing transform.
   const takeoverRateChf = isTakeover && listing.pricePerMonthCHF > 0 ? listing.pricePerMonthCHF : null;
@@ -159,9 +161,6 @@ export function ListingDetailV2({
     if (!el) return;
     el.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-
-  const canShowLeasingCalculator =
-    hasLeasing && typeof purchasePriceChf === "number" && leasingOffer && typeof leasingOffer === "object" && leasingOffer.enabled;
 
   const vehicleFacts = useMemo(() => {
     const items: Array<{ key: string; label: string; value: string; Icon: ComponentType<{ className?: string }> }> = [];
@@ -291,9 +290,16 @@ export function ListingDetailV2({
                     </div>
                   )}
 
-                  {!isTakeover && teaserMonthlyLabel && (
+                  {leasingExampleQuote && (
                     <div className="mt-3 rounded-2xl bg-white/10 border border-white/10 px-3 py-2 text-sm text-white/85">
-                      {teaserMonthlyLabel}
+                      <div className="font-semibold text-white">
+                        Leasing ab {formatChfRappen(leasingExampleQuote.monthlyRateChf)} pro Monat
+                      </div>
+                      <div className="mt-1 space-y-1 text-xs leading-relaxed text-white/70">
+                        {leasingExampleSentences(leasingExampleQuote).map((sentence) => (
+                          <p key={sentence}>{sentence}</p>
+                        ))}
+                      </div>
                     </div>
                   )}
 
@@ -494,13 +500,8 @@ export function ListingDetailV2({
               </div>
             )}
 
-            {canShowLeasingCalculator && (
-              <LeasingCalculator
-                priceChf={purchasePriceChf as number}
-                year={listing.year}
-                mileageKm={typeof listing.mileageKm === "number" ? listing.mileageKm : 0}
-                offer={leasingOffer}
-              />
+            {leasingTerms && leasingExampleQuote && (
+              <LeasingCalculator priceChf={leasingExampleQuote.priceChf} terms={leasingTerms} />
             )}
 
             {(() => {

@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import type { DealType, FinancingType, PricePlanId, LeasingOffer, ListingData } from "@/lib/buyauto/types";
+import { cleanLeasingOfferFields, leasingOfferIssues } from "@/lib/buyauto/leasingExample";
 
 export type LeasingOfferPayload = LeasingOffer;
 
@@ -64,10 +65,6 @@ export type ListingUpdatePayload = Partial<{
   /** Attribution: the tool that started this listing (see attributionFieldsFromWizard). */
   created_via?: "rechner" | null;
 }>;
-
-function clampNumber(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
 
 /**
  * Drop the paid-entitlement columns from a client write. Callers pass whole
@@ -227,11 +224,15 @@ function normalizeLeasingOfferForDirectPurchaseInsert(
     throw new Error("leasing_offer.enabled must be true when financing_type is leasing");
   }
 
-  const noDownPayment = offer.no_down_payment === true;
-  const normalizedDownPaymentPct = noDownPayment ? 0 : clampNumber(Number(offer.down_payment_pct), 0, 100);
+  // The checks the offer form runs (leasingExample.ts): an offer that would
+  // show no rate on the listing is not saved. The message reaches the garage.
+  const issues = leasingOfferIssues(offer);
+  if (issues.length > 0) {
+    throw new Error(`Leasing-Angebot: ${issues[0].message}.`);
+  }
 
-  const rawResidualAdj = Number((offer as LeasingOfferPayload).residual_pct_adjustment_pp ?? 0);
-  const residual_pct_adjustment_pp = Number.isFinite(rawResidualAdj) ? clampNumber(rawResidualAdj, -20, 20) : 0;
+  const noDownPayment = offer.no_down_payment === true;
+  const clean = cleanLeasingOfferFields(offer);
 
   const takeover = (offer as LeasingOfferPayload).lease_takeover_offer;
 
@@ -242,13 +243,15 @@ function normalizeLeasingOfferForDirectPurchaseInsert(
 
   const normalizedOffer: LeasingOfferPayload = {
     enabled: true,
-    interest_rate_pct: clampNumber(Number(offer.interest_rate_pct), 0.01, 99),
-    down_payment_pct: normalizedDownPaymentPct,
+    lessor_name: clean.lessor_name,
+    interest_rate_pct: clean.interest_rate_pct,
+    down_payment_pct: clean.down_payment_pct,
     no_down_payment: noDownPayment,
-    min_term_months: Math.max(1, Math.floor(Number(offer.min_term_months))),
-    max_term_months: Math.max(1, Math.floor(Number(offer.max_term_months))),
-    km_options: Array.isArray(offer.km_options) ? offer.km_options.map((v) => Math.floor(Number(v))) : undefined,
-    residual_pct_adjustment_pp: residual_pct_adjustment_pp,
+    min_term_months: clean.min_term_months,
+    max_term_months: clean.max_term_months,
+    km_options: clean.km_options,
+    example_residual_pct: clean.example_residual_pct,
+    vollkasko_required: clean.vollkasko_required,
     lease_takeover_offer:
       takeover?.enabled === true
         ? {
@@ -264,18 +267,6 @@ function normalizeLeasingOfferForDirectPurchaseInsert(
           }
         : undefined,
   };
-
-  if (!Number.isFinite(normalizedOffer.interest_rate_pct)) {
-    throw new Error("leasing_offer.interest_rate_pct is required");
-  }
-
-  if (!Number.isFinite(normalizedOffer.min_term_months) || !Number.isFinite(normalizedOffer.max_term_months)) {
-    throw new Error("leasing_offer min/max term months are required");
-  }
-
-  if (normalizedOffer.min_term_months > normalizedOffer.max_term_months) {
-    throw new Error("leasing_offer.min_term_months must be <= max_term_months");
-  }
 
   if (normalizedOffer.no_down_payment && normalizedOffer.down_payment_pct !== 0) {
     throw new Error("leasing_offer.down_payment_pct must be 0 when no_down_payment is true");
