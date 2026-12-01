@@ -51,9 +51,10 @@ export function ModernListingCard({ listing, onDetailsClick, priority = false, o
   // "Leasing" = a Direktkauf with a new-leasing financing offer (blue chip).
   const isLeasing = !isLeaseTakeover && hasNewLeasingFinancing(listing);
 
-  // "Ab CHF … / Monat" is the rate of the offer's Rechnungsbeispiel, the same
-  // one the listing page prints with the full details. Without a complete offer
-  // (lessor, effective rate, the lessor's Restwert) the card shows no rate.
+  // The rate of the offer's Rechnungsbeispiel, the same one the listing page
+  // prints with the full details, to the Rappen ("/ Mt." keeps it on one line in
+  // the three-column grid). Without a complete offer (lessor, effective rate,
+  // the lessor's Restwert) the card shows no rate.
   const teaserMonthlyChf = isLeasing ? (leasingExampleForOffer(listing.leasing_offer, purchasePriceChf)?.monthlyRateChf ?? null) : null;
 
   const dealLabel = isLeaseTakeover ? KAUFART_LABEL.lease_takeover : isLeasing ? "Leasing" : KAUFART_LABEL.direct_purchase;
@@ -76,7 +77,7 @@ export function ModernListingCard({ listing, onDetailsClick, priority = false, o
       : "Preis auf Anfrage"
     : isLeasing
       ? teaserMonthlyChf
-        ? `Ab ${formatChfRappen(teaserMonthlyChf)} / Monat`
+        ? `${formatChfRappen(teaserMonthlyChf)} / Mt.`
         : purchasePriceLine ?? "Preis auf Anfrage"
       : purchasePriceLine ?? "Preis auf Anfrage";
 
