@@ -445,9 +445,12 @@ export default function Step3_PlanSelection() {
           Zurück
         </Button>
 
+        {/* Signed in without a listing row yet (e.g. a guest draft restored after
+            sign-in): handlePlanSelection's deferred branch keeps the choice
+            and Step 5 creates the row, so the button stays enabled. */}
         <Button
           onClick={handlePlanSelection}
-          disabled={isLoading || (Boolean(user) && !(data as any).id)}
+          disabled={isLoading}
           className="bg-red-500 hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-2xl"
         >
           {isLoading ? (
@@ -455,8 +458,6 @@ export default function Step3_PlanSelection() {
               <div className="inline-block animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
               Wird geladen...
             </>
-          ) : user && !(data as any).id ? (
-            "Listing-ID fehlt – bitte zurück"
           ) : (
             "Weiter zu den Bildern"
           )}

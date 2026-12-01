@@ -1,16 +1,14 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { Resend } from "npm:resend@3.2.0";
+import { buildLoginLink } from "../_shared/loginLink.ts";
+import { SITE_URL, buildUserEmail, escapeHtml, readSignupSource, welcomeButton, type WelcomeUserRecord } from "./logic.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-
-// Links point at their final URL, so a click lands without a redirect:
-// vercel.json 308s the apex to www, and trailingSlash is off.
-const SITE_URL = "https://www.buyauto.ch";
 
 function json(status: number, payload: unknown): Response {
   return new Response(JSON.stringify(payload), {
@@ -19,71 +17,19 @@ function json(status: number, payload: unknown): Response {
   });
 }
 
-function escapeHtml(input: string): string {
-  return input
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
-}
-
 function requireServiceAuthorization(req: Request): boolean {
   const serviceKey = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
   const auth = (req.headers.get("Authorization") || "").trim();
   return Boolean(serviceKey) && auth === `Bearer ${serviceKey}`;
 }
 
-type AuthUserRecord = {
+type AuthUserRecord = WelcomeUserRecord & {
   id?: string | null;
   email?: string | null;
   email_confirmed_at?: string | null;
 };
 
 type ProfileRow = { full_name: string | null; email: string | null };
-
-function buildUserEmail(params: { name: string }): { subject: string; html: string } {
-  return {
-    subject: "Willkommen bei BuyAuto – E-Mail bestätigt",
-    html: `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body { font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; line-height: 1.6; color: #111827; background: #ffffff; }
-    .container { max-width: 640px; margin: 0 auto; padding: 24px; }
-    .header { text-align: center; padding-bottom: 18px; border-bottom: 1px solid #e5e7eb; }
-    .content { padding: 22px 0; }
-    .h1 { font-size: 22px; font-weight: 800; margin: 0 0 14px 0; color: #111827; }
-    .button { display: inline-block; background-color: #dc2626; color: white; padding: 12px 18px; text-decoration: none; border-radius: 10px; font-weight: 800; }
-    .footer { border-top: 1px solid #e5e7eb; padding-top: 16px; text-align: center; color: #6b7280; font-size: 12px; }
-    a { color: #2563eb; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <img src="${SITE_URL}/buyauto-logo-email.png" alt="BuyAuto" width="160" height="61" style="display: block; margin: 0 auto; border: 0; max-width: 100%;">
-    </div>
-
-    <div class="content">
-      <p class="h1">Willkommen bei BuyAuto!</p>
-      <p>Hallo ${escapeHtml(params.name)},</p>
-      <p>Deine E-Mail-Adresse wurde erfolgreich bestätigt und dein Account ist nun aktiv.</p>
-      <div style="text-align: center; margin: 22px 0;">
-        <a href="${SITE_URL}/auth" class="button">Jetzt einloggen</a>
-      </div>
-      <p>Beste Grüsse<br>Dein BuyAuto Team</p>
-    </div>
-
-    <div class="footer">
-      <p>&copy; ${new Date().getFullYear()} BuyAuto</p>
-    </div>
-  </div>
-</body>
-</html>`,
-  };
-}
 
 function buildAdminEmail(params: { userId: string; userEmail: string }): { subject: string; html: string } {
   const userIdSafe = escapeHtml(params.userId || "-");
@@ -162,7 +108,19 @@ serve(async (req) => {
 
   const displayName = (profile?.full_name ?? "").trim() || "Guten Tag";
 
-  const userEmailPayload = buildUserEmail({ name: displayName });
+  // The button continues where the account came from, and signs the person
+  // in on the way: a one-time login link to the address just confirmed, else
+  // the plain link (the email is never held up by this).
+  const button = welcomeButton(readSignupSource(record));
+  const buttonUrl = await buildLoginLink({
+    admin: supabaseAdmin,
+    siteUrl: SITE_URL,
+    userId,
+    recipientEmail: userEmail,
+    path: button.path,
+  });
+
+  const userEmailPayload = buildUserEmail({ name: displayName, buttonLabel: button.label, buttonUrl });
 
   const sendToUser = await resend.emails.send({
     from: "BuyAuto <welcome@email.buyauto.ch>",

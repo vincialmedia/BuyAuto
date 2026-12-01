@@ -1,6 +1,7 @@
-import type { Session, User } from "@supabase/supabase-js";
+import type { EmailOtpType, Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { readGoogleNames } from "@/lib/buyauto/googleSignIn";
+import { authEmailRedirectUrl } from "@/lib/buyauto/authRedirect";
 
 /**
  * Lets SSR and the middleware see a session the browser just received: sets
@@ -47,6 +48,16 @@ interface SignUpData {
   /** Where the confirmation-email link should land (must be in the Supabase
    *  auth redirect allow-list; falls back to the Site URL otherwise). */
   emailRedirectTo?: string;
+  /** Where the account was created, for the welcome email (user metadata). */
+  signupSource?: "listing_wizard";
+}
+
+/** Email link types /auth/confirm accepts (see EmailOtpType in @supabase/auth-js). */
+export type EmailLinkType = Extract<EmailOtpType, "email" | "signup" | "magiclink" | "recovery">;
+
+function isEmailNotConfirmed(error: unknown): boolean {
+  const e = error as { code?: unknown; message?: unknown } | null;
+  return e?.code === "email_not_confirmed" || /email not confirmed/i.test(String(e?.message ?? ""));
 }
 
 const authService = {
@@ -114,7 +125,36 @@ const authService = {
     if (error) console.error("Could not store the name from Google:", error);
   },
 
-  async signUp({ email, password, firstName, lastName, newsletterConsent, accountType, garageName, city, contactEmail, emailRedirectTo }: SignUpData) {
+  /**
+   * Retried by the listing wizard while it waits for the person to confirm
+   * their email: signs in once the address is confirmed. Quiet on purpose (it
+   * runs every 20 s at most): "not_confirmed" is the expected answer until then;
+   * any other error is thrown.
+   */
+  async signInIfConfirmed({ email, password }: SignInData): Promise<"signed_in" | "not_confirmed"> {
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) {
+      if (isEmailNotConfirmed(error)) return "not_confirmed";
+      throw error;
+    }
+    await syncServerSession(data.session);
+    return "signed_in";
+  },
+
+  /**
+   * Signs in with the one-time token from an email link (/auth/confirm).
+   * Runs in the browser so link scanners that don't execute JavaScript can't
+   * use the token up. Never logs the token. Throws Supabase's error for a
+   * used, expired or invalid token.
+   */
+  async verifyEmailLink({ tokenHash, type }: { tokenHash: string; type: EmailLinkType }) {
+    const { data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
+    if (error) throw error;
+    await syncServerSession(data.session);
+    return data;
+  },
+
+  async signUp({ email, password, firstName, lastName, newsletterConsent, accountType, garageName, city, contactEmail, emailRedirectTo, signupSource }: SignUpData) {
     console.log("Starting sign up process");
 
     const fullName = [firstName, lastName].filter(Boolean).join(" ").trim();
@@ -132,6 +172,7 @@ const authService = {
           garage_name: garageName,
           city: city,
           contact_email: contactEmail,
+          ...(signupSource ? { signup_source: signupSource } : {}),
         },
       },
     });
@@ -207,7 +248,7 @@ const authService = {
     console.log("Starting password reset for:", email);
     
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/auth?type=recovery`,
+      redirectTo: authEmailRedirectUrl("/auth?type=recovery"),
     });
 
     if (error) {

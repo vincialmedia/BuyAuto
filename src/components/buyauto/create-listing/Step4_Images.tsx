@@ -169,6 +169,15 @@ export function Step4_Images() {
       return;
     }
 
+    if (!data.id && !(isGarage && !isEditingExistingListing)) {
+      // Signed in without a listing row yet (a guest draft restored after
+      // sign-in): writing only the photos would insert an incomplete row.
+      // The photos stay in wizard state; Step 5 creates the row with them,
+      // as for a guest.
+      nextStep();
+      return;
+    }
+
     setIsUpdating(true);
     try {
       if (isGarage && !isEditingExistingListing) {

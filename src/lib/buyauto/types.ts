@@ -175,6 +175,12 @@ export interface ListingData {
    * later Rechner link may replace a draft that is still just that seed.
    */
   rechner_seed_pristine?: boolean;
+  /**
+   * Wizard-only: the furthest step (1-5) the seller has reached. Kept with the
+   * guest draft and in listing_drafts.data so a restored draft reopens there.
+   * Never persisted to the listing row.
+   */
+  furthest_step?: number;
 
   donation_enabled?: boolean;
   donation_amount_chf?: number;

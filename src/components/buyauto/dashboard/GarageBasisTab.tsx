@@ -8,6 +8,7 @@ import { LocationAutocomplete } from "@/components/buyauto/create-listing/step1/
 import { supabase } from "@/integrations/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import type { Garage } from "@/services/garageService";
+import { authEmailRedirectUrl } from "@/lib/buyauto/authRedirect";
 
 interface GarageBasisTabProps {
   garage: Garage | null;
@@ -23,11 +24,6 @@ function getErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
   return "Unbekannter Fehler";
-}
-
-function getSiteOrigin(): string {
-  if (typeof window === "undefined") return "https://buyauto.ch";
-  return window.location.origin || "https://buyauto.ch";
 }
 
 export function GarageBasisTab({ garage, onUpdate }: GarageBasisTabProps) {
@@ -123,8 +119,9 @@ export function GarageBasisTab({ garage, onUpdate }: GarageBasisTabProps) {
     setResetSending(true);
     try {
       // Same canonical marker as authService.resetPassword — auth.tsx only
-      // recognizes type=recovery (plus the PASSWORD_RECOVERY event).
-      const redirectTo = `${getSiteOrigin()}/auth?type=recovery`;
+      // recognizes type=recovery (plus the PASSWORD_RECOVERY event). On the
+      // Supabase Site URL's host in production, so Supabase accepts it.
+      const redirectTo = authEmailRedirectUrl("/auth?type=recovery");
       const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
       if (error) throw error;
 

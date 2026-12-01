@@ -4,23 +4,7 @@ import AuthLayout from "@/components/buyauto/auth/AuthLayout";
 import AuthForm from "@/components/buyauto/auth/AuthForm";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-
-function safeInternalPath(raw?: string | string[] | null): string | null {
-  if (!raw || Array.isArray(raw)) return null;
-  let decoded = raw;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    decoded = raw;
-  }
-  if (!decoded.startsWith("/")) return null;
-  if (decoded.startsWith("//")) return null;
-  // Backslashes and C0 control chars (tab/newline/CR) are stripped or
-  // normalized by WHATWG URL parsing, so "/%09/evil.com" would resolve to
-  // an external origin ("//evil.com") despite passing the checks above.
-  if (/[\\\u0000-\u001F]/.test(decoded)) return null;
-  return decoded;
-}
+import { EXPIRED_LINK_NOTICE, safeInternalPath } from "@/lib/buyauto/authRedirect";
 
 export default function AuthPage() {
   const router = useRouter();
@@ -123,12 +107,21 @@ export default function AuthPage() {
   // signed up from (e.g. the calculator), not to the Site URL.
   const returnPath = safeInternalPath(router.query.redirect ?? null) ?? undefined;
 
+  // /auth/confirm sends people here when an email link was already used or
+  // has expired; after logging in they continue to ?redirect= as usual.
+  const noticeParam = Array.isArray(router.query.notice) ? router.query.notice[0] : router.query.notice;
+  const notice =
+    noticeParam === EXPIRED_LINK_NOTICE
+      ? "Der Link ist abgelaufen oder wurde schon benutzt. Melde dich an, wir bringen dich danach direkt weiter."
+      : undefined;
+
   return (
     <AuthLayout>
       <AuthForm
         initialView={initialView}
         initialAccountType={initialAccountType}
         returnPath={returnPath}
+        notice={notice}
       />
     </AuthLayout>
   );

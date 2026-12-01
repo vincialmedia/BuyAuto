@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { LockKeyhole, Loader2 } from "lucide-react";
 
@@ -10,6 +10,16 @@ import { queueLoginEvent, setUser, track } from "@/lib/analytics";
 import authService from "@/services/authService";
 import GoogleSignInButton from "@/components/buyauto/auth/GoogleSignInButton";
 import { canOfferGoogleSignIn } from "@/lib/buyauto/googleSignIn";
+import { authEmailRedirectUrl } from "@/lib/buyauto/authRedirect";
+
+// While the «bitte E-Mail bestätigen» screen is open, this tab keeps trying to
+// sign in with the password just chosen, so it carries on by itself once the
+// address is confirmed (often on another device). Never more often than once
+// per RETRY_MIN_INTERVAL_MS, counting focus, visibility and timer attempts
+// together, and only for RETRY_WINDOW_MS: at most 45 attempts, far below
+// Supabase's sign-in rate limit.
+const RETRY_MIN_INTERVAL_MS = 20_000;
+const RETRY_WINDOW_MS = 15 * 60_000;
 
 /**
  * Shown at the final step when a guest (not logged in) wants to publish. They
@@ -27,6 +37,90 @@ export default function GuestAuthGate() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [confirmSent, setConfirmSent] = useState(false);
+  // The password for the retries below; emptied once they stop.
+  const pendingPasswordRef = useRef("");
+
+  useEffect(() => {
+    if (!confirmSent) return;
+    const mail = email.trim();
+    if (!mail || !pendingPasswordRef.current) return;
+
+    const startedAt = Date.now();
+    // The sign-up itself just counted as the last attempt.
+    let lastAttemptAt = startedAt;
+    let inFlight = false;
+    let stopped = false;
+    let timer: number | undefined;
+
+    const forgetPassword = () => {
+      pendingPasswordRef.current = "";
+      setPassword("");
+    };
+
+    const stop = () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (stopped) return;
+      timer = window.setTimeout(() => void attempt(), Math.max(0, lastAttemptAt + RETRY_MIN_INTERVAL_MS - Date.now()));
+    };
+
+    const attempt = async () => {
+      if (stopped || inFlight) return;
+      const now = Date.now();
+      if (now - startedAt >= RETRY_WINDOW_MS || !pendingPasswordRef.current) {
+        stop();
+        forgetPassword();
+        return;
+      }
+      if (now - lastAttemptAt < RETRY_MIN_INTERVAL_MS) return;
+      inFlight = true;
+      lastAttemptAt = now;
+      try {
+        const result = await authService.signInIfConfirmed({ email: mail, password: pendingPasswordRef.current });
+        if (result === "signed_in") {
+          stop();
+          forgetPassword();
+          toast({ title: "E-Mail bestätigt", description: "Du kannst dein Inserat jetzt veröffentlichen." });
+          // AuthContext updates `user`; the parent re-renders past this gate
+          // with the draft and photos still in memory, as after a login.
+          return;
+        }
+        // "Email not confirmed": expected until the link is clicked. Silent.
+      } catch {
+        // Anything else (rate limit, network, changed password): stop and
+        // leave the screen as it is.
+        stop();
+        forgetPassword();
+        return;
+      } finally {
+        inFlight = false;
+      }
+      schedule();
+    };
+
+    function onFocus() {
+      void attempt();
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") void attempt();
+    }
+
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    schedule();
+    return () => {
+      stop();
+      pendingPasswordRef.current = "";
+    };
+    // Runs once per confirmation screen; email and password are fixed while it shows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [confirmSent]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,14 +154,16 @@ export default function GuestAuthGate() {
         // AuthContext updates `user`; the parent re-renders past this gate.
       } else {
         // Send the confirmation link back into the wizard: the draft (and, with
-        // the IndexedDB photo store, the photos) are waiting there.
+        // the IndexedDB photo store, the photos) are waiting there. On the
+        // Supabase Site URL's host in production, so Supabase accepts it.
         const res = await authService.signUp({
           email: mail,
           password,
           firstName: firstName.trim(),
           lastName: lastName.trim(),
           accountType: "private",
-          emailRedirectTo: `${window.location.origin}/inserat-erstellen`,
+          emailRedirectTo: authEmailRedirectUrl("/inserat-erstellen"),
+          signupSource: "listing_wizard",
         });
         // signUp resolved: Supabase created the account (duplicates throw).
         // Reported here rather than in either branch below because the
@@ -78,7 +174,9 @@ export default function GuestAuthGate() {
         if (res.session) {
           toast({ title: "Konto erstellt!", description: "Dein Inserat wird jetzt veröffentlicht." });
         } else {
-          // Email confirmation required — the draft is kept safe locally.
+          // Email confirmation required — the draft is kept safe locally, and
+          // this tab signs in by itself once the address is confirmed.
+          pendingPasswordRef.current = password;
           setConfirmSent(true);
         }
       }
@@ -105,8 +203,8 @@ export default function GuestAuthGate() {
       <div className="mx-auto max-w-md rounded-3xl border border-neutral-200 bg-white p-6 sm:p-8 text-center shadow-sm">
         <h3 className="text-lg font-semibold text-neutral-900">Fast geschafft – bitte E-Mail bestätigen</h3>
         <p className="mt-2 text-sm text-neutral-600">
-          Wir haben dir eine Bestätigungs-E-Mail an <span className="font-medium">{email.trim()}</span> geschickt.
-          Bestätige sie und komm zurück – dein Inserat ist zwischengespeichert und wartet auf dich.
+          Wir haben dir eine E-Mail an <span className="font-medium">{email.trim()}</span> geschickt. Tipp auf
+          den Link – danach geht es hier automatisch weiter. Lass diese Seite offen.
         </p>
       </div>
     );

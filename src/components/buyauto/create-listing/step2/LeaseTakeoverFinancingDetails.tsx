@@ -20,7 +20,9 @@ import {
   normalizeContractEndDate,
 } from "@/lib/buyauto/contractEndDate";
 import {
+  calculateRemainingMonths,
   leaseTakeoverFinancingSchema,
+  toFiniteNumber,
   type LeaseTakeoverFinancingForm,
 } from "./leaseTakeoverFinancingTypes";
 import { LeaseTakeoverFinancingDetailsForm } from "./LeaseTakeoverFinancingDetailsForm";
@@ -61,27 +63,6 @@ function focusFirstInvalidField<T extends Record<string, any>>(errors: FieldErro
   if (typeof (el as any).scrollIntoView === "function") {
     (el as any).scrollIntoView({ behavior: "smooth", block: "center" });
   }
-}
-
-function calculateRemainingMonths(endDate: Date): number {
-  const now = new Date();
-  const nowYear = now.getFullYear();
-  const nowMonth = now.getMonth();
-  const endYear = endDate.getFullYear();
-  const endMonth = endDate.getMonth();
-
-  let months = (endYear - nowYear) * 12 + (endMonth - nowMonth);
-
-  if (endDate.getDate() < now.getDate()) {
-    months -= 1;
-  }
-
-  return months < 0 ? 0 : months;
-}
-
-function toFiniteNumber(value: unknown, fallback: number): number {
-  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
-  return Number.isFinite(n) ? n : fallback;
 }
 
 /**

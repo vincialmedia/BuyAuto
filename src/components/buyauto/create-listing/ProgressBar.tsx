@@ -9,7 +9,7 @@ interface StepDef {
 }
 
 export default function ProgressBar() {
-  const { currentStep, setCurrentStep } = useWizard();
+  const { currentStep, furthestStep, jumpToStep } = useWizard();
   const { profile } = useAuth();
   const isGarage = profile?.role === "garage";
 
@@ -87,37 +87,47 @@ export default function ProgressBar() {
         {steps.map((step, idx) => {
           const isActive = idx === currentIndex;
           const isDone = idx < currentIndex;
-          const canJump = isDone;
+          // Back to any earlier step; forward to steps already completed, up to
+          // the furthest step reached (e.g. after going back from a restored draft).
+          const canJumpForward = !isActive && !isDone && step.id <= furthestStep;
+          const isCompleted = isDone || canJumpForward;
+          const canJump = isCompleted;
 
           return (
             <button
               key={step.id}
               type="button"
               disabled={!canJump}
-              onClick={canJump ? () => setCurrentStep(step.id) : undefined}
+              onClick={canJump ? () => jumpToStep(step.id) : undefined}
               className={[
                 "flex flex-1 flex-col items-center gap-1.5 min-w-0",
                 canJump ? "cursor-pointer group" : "cursor-default",
               ].join(" ")}
               aria-current={isActive ? "step" : undefined}
-              aria-label={canJump ? `Zurück zu Schritt: ${step.label}` : step.label}
+              aria-label={
+                isDone
+                  ? `Zurück zu Schritt: ${step.label}`
+                  : canJumpForward
+                    ? `Weiter zu Schritt: ${step.label}`
+                    : step.label
+              }
             >
               <div
                 className={[
                   "flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold shrink-0 transition-colors",
-                  isDone
+                  isCompleted
                     ? "bg-primary text-white group-hover:bg-primary/90"
                     : isActive
                       ? "bg-primary/15 text-primary ring-2 ring-primary/40"
                       : "bg-neutral-200 text-neutral-500",
                 ].join(" ")}
               >
-                {isDone ? <Check className="h-3.5 w-3.5" /> : idx + 1}
+                {isCompleted ? <Check className="h-3.5 w-3.5" /> : idx + 1}
               </div>
               <span
                 className={[
                   "hidden sm:block text-[11px] leading-tight text-center min-w-0",
-                  isActive ? "text-neutral-900 font-semibold" : isDone ? "text-neutral-600" : "text-neutral-400",
+                  isActive ? "text-neutral-900 font-semibold" : isCompleted ? "text-neutral-600" : "text-neutral-400",
                 ].join(" ")}
               >
                 {step.label}

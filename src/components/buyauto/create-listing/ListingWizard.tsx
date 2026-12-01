@@ -4,6 +4,7 @@ import type { ParsedUrlQuery } from "querystring";
 import dynamic from "next/dynamic";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
 import ProgressBar from "./ProgressBar";
 import Step1_VehicleData from "./Step1_VehicleData";
@@ -19,10 +20,12 @@ import {
   saveGuestImages,
   type GuestImagePair,
 } from "@/lib/buyauto/guestImageStore";
-import { Check, Loader2, Save } from "lucide-react";
+import { Check, ImageOff, Loader2, Save } from "lucide-react";
 import { GARAGE_MAX_PHOTOS } from "@/lib/buyauto/garagePlans";
 import { currentYearMax, isDrivetrainType, isGearboxType, YEAR_MIN } from "@/lib/buyauto/listingContract";
 import { getEntryPage, toDealType, trackOncePerSession, track, type DealType as AnalyticsDealType } from "@/lib/analytics";
+import { GUEST_LISTING_DRAFT_KEY } from "@/lib/buyauto/guestListingDraft";
+import { computeResumeStep, createEmptyListingData, hasAnyUserInput, resumeStepForRestore } from "./wizardResume";
 
 const StepLoading = () => (
   <div className="flex items-center justify-center py-12">
@@ -68,6 +71,10 @@ interface WizardContextType {
    */
   persistDraft: (data: Partial<ListingData>) => Promise<string>;
   registerDraftSnapshotter: (snapshotter: () => Partial<ListingData> | Promise<Partial<ListingData>>) => void;
+  /** The furthest step the progress bar may jump to: reached before, every step before it complete. */
+  furthestStep: number;
+  /** Progress bar jump: back to any earlier step, forward up to furthestStep. */
+  jumpToStep: (step: number) => void;
 }
 
 const WizardContext = createContext<WizardContextType | undefined>(undefined);
@@ -82,7 +89,7 @@ export const useWizard = () => {
 
 // Guests (not logged in) can't write server-side drafts, so their in-progress
 // listing is mirrored to localStorage and restored on return.
-const GUEST_DRAFT_KEY = "buyauto:guest-listing-draft";
+const GUEST_DRAFT_KEY = GUEST_LISTING_DRAFT_KEY;
 
 // The guest payload also carries the row id its server draft will get. After an
 // email-confirmation sign-up the original tab and the link's tab both migrate
@@ -110,73 +117,6 @@ const STEP_NAMES: Record<number, string> = {
   3: "plan",
   4: "photos",
   5: "preview_payment",
-};
-
-const createEmptyListingData = (): ListingData => ({
-  id: undefined,
-  deal_type: "direct_purchase",
-  financing_type: "cash",
-  brand: "",
-  model: "",
-  year: new Date().getFullYear(),
-  km: 0,
-  body: "",
-  fuel: "",
-  gearbox: "",
-  price_per_month_chf: 0,
-  remaining_months: 12,
-  deposit_chf: 0,
-  contract_end_date: null,
-  location: "",
-  description: "",
-  price_plan: "standard",
-  premium: false,
-  duration_days: 30,
-  plan_price: 0,
-  images: [],
-  cover_image_index: 0,
-
-  purchase_price_chf: null,
-
-  vin: "",
-  power_hp: null,
-  drivetrain: "",
-  first_registration: null,
-  make_id: null,
-  model_id: null,
-  variant_id: null,
-
-  // The donation fields are deliberately ABSENT from the pristine wizard:
-  // Step 3 preselects the CHF 1 donation only when no stored choice exists
-  // (donation_enabled === undefined). Predefining them here would make every
-  // wizard look like it already carries a "user chose off" decision and the
-  // preselect would never activate.
-});
-
-const hasAnyUserInput = (data: ListingData) => {
-  const anyData = data as any;
-
-  return Boolean(
-    (data.brand && data.brand.trim().length > 0) ||
-      (data.model && data.model.trim().length > 0) ||
-      (data.body && data.body.trim().length > 0) ||
-      (data.fuel && data.fuel.trim().length > 0) ||
-      (data.gearbox && data.gearbox.trim().length > 0) ||
-      (data.location && data.location.trim().length > 0) ||
-      (data.description && data.description.trim().length > 0) ||
-      (typeof data.km === "number" && data.km > 0) ||
-      (typeof data.price_per_month_chf === "number" && data.price_per_month_chf > 0) ||
-      (typeof data.deposit_chf === "number" && data.deposit_chf > 0) ||
-      (typeof anyData?.purchase_price_chf === "number" && anyData.purchase_price_chf > 0) ||
-      (data.price_plan && data.price_plan !== "standard") ||
-      data.premium === true ||
-      // donation_amount_chf is deliberately NOT checked: Step 3 preselects a
-      // default amount, so it alone never proves the user typed anything.
-      (anyData?.donation_enabled === true) ||
-      (Array.isArray(data.images) && data.images.length > 0) ||
-      (anyData?.leasing_offer?.enabled === true) ||
-      (anyData?.leasing_offer?.lease_takeover_offer?.enabled === true)
-  );
 };
 
 // The Eintauschwert-Rechner's «Gratis inserieren» link
@@ -371,10 +311,10 @@ const toWizardPatchFromListing = (listing: any, prev: ListingData): Partial<List
 const rehydrateGuestImagesInData = async (
   draftData: Partial<ListingData>,
   livePairs: GuestImagePair[]
-): Promise<{ data: Partial<ListingData>; pairs: GuestImagePair[] }> => {
+): Promise<{ data: Partial<ListingData>; pairs: GuestImagePair[]; lostPhotos: number }> => {
   const images = Array.isArray(draftData.images) ? (draftData.images as string[]) : [];
   const blobUrls = images.filter((u) => typeof u === "string" && u.startsWith("blob:"));
-  if (blobUrls.length === 0) return { data: draftData, pairs: livePairs };
+  if (blobUrls.length === 0) return { data: draftData, pairs: livePairs, lostPhotos: 0 };
 
   const liveByUrl = new Map(livePairs.map((p) => [p.url, p]));
   const stored = await loadGuestImages();
@@ -382,6 +322,8 @@ const rehydrateGuestImagesInData = async (
 
   const nextPairs: GuestImagePair[] = [...livePairs];
   const urlReplacements = new Map<string, string | null>();
+  // Photos added in another browser or on another device: not in this one's store.
+  let lostPhotos = 0;
 
   for (const blobUrl of blobUrls) {
     if (liveByUrl.has(blobUrl)) {
@@ -400,6 +342,7 @@ const rehydrateGuestImagesInData = async (
       void removeGuestImage(record.previewUrl);
     } else {
       urlReplacements.set(blobUrl, null);
+      lostPhotos += 1;
     }
   }
 
@@ -415,6 +358,7 @@ const rehydrateGuestImagesInData = async (
   return {
     data: { ...draftData, images: nextImages, cover_image_index: coverIndex },
     pairs: nextPairs,
+    lostPhotos,
   };
 };
 
@@ -433,6 +377,8 @@ export default function ListingWizard() {
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [isLoadingFromQuery, setIsLoadingFromQuery] = useState(true);
   const [autosaveState, setAutosaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  // Photos of a restored draft that only exist in another browser or on another device.
+  const [lostGuestPhotos, setLostGuestPhotos] = useState(false);
 
   const draftSnapshotterRef = useRef<() => Partial<ListingData> | Promise<Partial<ListingData>>>(() => ({}));
   const autosaveInFlightRef = useRef(false);
@@ -452,6 +398,14 @@ export default function ListingWizard() {
   // payload. The other tab may remove the localStorage entry while this one is
   // still rehydrating photos, so the key must not be re-read only at insert time.
   const guestDraftKeyRef = useRef<string | null>(null);
+  // A restored draft opens at the step where the seller stopped, once per
+  // visit: the loader also re-runs on sign-in, when ?draft= is added and when
+  // a signed-in tab is focused again, and none of those may move the step.
+  const resumeAppliedRef = useRef(false);
+  // The step a restore jumped to: that jump reports no listing_step.
+  const restoreJumpStepRef = useRef<number | null>(null);
+  const currentStepRef = useRef(currentStep);
+  currentStepRef.current = currentStep;
 
   const setDraftIdSynced = useCallback((id: string | null) => {
     draftIdRef.current = id;
@@ -596,6 +550,34 @@ export default function ListingWizard() {
     });
   }, [isGarage]);
 
+  // How far the progress bar may jump forward: up to the furthest step
+  // reached, as long as every step before it still passes its check.
+  const furthestStep = useMemo(() => computeResumeStep(data, { isGarage }), [data, isGarage]);
+
+  // Set by any input in the open step; a forward jump would drop it, because
+  // a step keeps its input in its own form until «Weiter».
+  const stepEditedRef = useRef(false);
+
+  const jumpToStep = useCallback(
+    (step: number) => {
+      if (step === currentStep) return;
+      if (step < currentStep) {
+        setCurrentStep(step);
+        return;
+      }
+      if (step > furthestStep) return;
+      if (stepEditedRef.current) {
+        toast({
+          title: "Erst speichern",
+          description: "Mit «Weiter» übernimmst du deine Änderungen in diesem Schritt.",
+        });
+        return;
+      }
+      setCurrentStep(step);
+    },
+    [currentStep, furthestStep, toast]
+  );
+
   const contextValue: WizardContextType = useMemo(
     () => ({
       data,
@@ -613,6 +595,8 @@ export default function ListingWizard() {
       setDraftId: setDraftIdFromStep,
       persistDraft,
       registerDraftSnapshotter,
+      furthestStep,
+      jumpToStep,
     }),
     [
       data,
@@ -627,8 +611,28 @@ export default function ListingWizard() {
       setDraftIdFromStep,
       persistDraft,
       registerDraftSnapshotter,
+      furthestStep,
+      jumpToStep,
     ]
   );
+
+  // The furthest step reached, kept with the draft (guest localStorage and
+  // listing_drafts.data) so a restored draft reopens there. Not while a draft
+  // is still loading: its own value comes with it.
+  useEffect(() => {
+    if (isLoadingFromQuery) return;
+    setData((prev) =>
+      typeof prev.furthest_step === "number" && prev.furthest_step >= currentStep
+        ? prev
+        : { ...prev, furthest_step: currentStep }
+    );
+  }, [currentStep, isLoadingFromQuery]);
+
+  // A new step starts without unsaved input; the photo note ends after Step 4.
+  useEffect(() => {
+    stepEditedRef.current = false;
+    if (currentStep > 4) setLostGuestPhotos(false);
+  }, [currentStep]);
 
   // Read through a ref so the loader below doesn't re-run on every router change.
   const persistDraftRef = useRef(persistDraft);
@@ -683,6 +687,28 @@ export default function ListingWizard() {
               "Du hast noch ein begonnenes Inserat. Die Daten aus dem Rechner wurden deshalb nicht übernommen.",
           });
 
+        // Opens a restored draft at the step where the seller stopped: the
+        // furthest step reached (stored with the draft; derived from the data
+        // for drafts saved before it was stored), unless an earlier step no
+        // longer passes its check. Photos that stayed in another browser send
+        // the seller to the photo step. Called once the photos are rehydrated
+        // and before the steps render; applies once per visit, only forward,
+        // never over a Stripe return or an edit. Returns the furthest step to
+        // keep with the draft.
+        const resumeAt = (restored: Partial<ListingData>, lostPhotos: number): number | undefined => {
+          const stored = typeof restored.furthest_step === "number" ? restored.furthest_step : undefined;
+          if (lostPhotos > 0) setLostGuestPhotos(true);
+          if (resumeAppliedRef.current) return stored;
+          resumeAppliedRef.current = true;
+          if (router.query.payment_confirmed === "true" || typeof editQuery === "string") return stored;
+          const step = resumeStepForRestore({ ...createEmptyListingData(), ...restored }, { isGarage, lostPhotos });
+          if (step > currentStepRef.current) {
+            restoreJumpStepRef.current = step;
+            setCurrentStep(step);
+          }
+          return Math.max(stored ?? 0, step);
+        };
+
         if (!user) {
           // Guest: restore an in-progress listing from localStorage (if any) so
           // reopening the page — or returning after email confirmation — resumes
@@ -700,12 +726,18 @@ export default function ListingWizard() {
                   // Only an earlier Rechner seed: the new link replaces it.
                 } else if (restored && hasAnyUserInput({ ...createEmptyListingData(), ...restored } as ListingData)) {
                   const keep = rechnerSeed ? withRechnerFreeChoices(restored) : restored;
-                  const { data: hydrated, pairs } = await rehydrateGuestImagesInData(
+                  const { data: hydrated, pairs, lostPhotos } = await rehydrateGuestImagesInData(
                     { ...keep, id: undefined },
                     guestImageFilesRef.current
                   );
                   setGuestImageFiles(pairs);
-                  setData((prev) => ({ ...prev, ...hydrated, id: undefined }));
+                  const furthest = resumeAt({ ...hydrated, id: undefined }, lostPhotos);
+                  setData((prev) => ({
+                    ...prev,
+                    ...hydrated,
+                    id: undefined,
+                    ...(furthest ? { furthest_step: furthest } : {}),
+                  }));
                   // The guest draft is the only copy of that work: it wins.
                   if (rechnerSeed) keptOpenDraftToast();
                   rechnerSeed = null;
@@ -728,13 +760,17 @@ export default function ListingWizard() {
             if (isGarage) {
               const { id: _id, status: _status, ...rest } = draftDataRaw ?? {};
               setData((prev) => ({ ...prev, ...(rest as any), id: undefined }));
+              const furthest = resumeAt({ ...(rest as Partial<ListingData>), id: undefined }, 0);
+              if (furthest) setData((prev) => ({ ...prev, furthest_step: furthest }));
             } else {
-              const { data: hydrated, pairs } = await rehydrateGuestImagesInData(
+              const { data: hydrated, pairs, lostPhotos } = await rehydrateGuestImagesInData(
                 draftDataRaw as Partial<ListingData>,
                 guestImageFilesRef.current
               );
               setGuestImageFiles(pairs);
               setData((prev) => ({ ...prev, ...(hydrated as any) }));
+              // The data as it stands once the linked listing row is read back.
+              let restored: Partial<ListingData> = hydrated;
 
               const draftListingId = draftDataRaw?.id;
               if (typeof draftListingId === "string" && draftListingId.length > 0) {
@@ -742,6 +778,8 @@ export default function ListingWizard() {
                   const listing = await getListingByIdForOwner(draftListingId, user);
                   if (listing) {
                     setData((prev) => ({ ...prev, ...toWizardPatchFromListing(listing, prev) }));
+                    const base = { ...createEmptyListingData(), ...hydrated } as ListingData;
+                    restored = { ...base, ...toWizardPatchFromListing(listing, base) };
                   } else {
                     // The linked listing may be gone for good (e.g. hard-deleted
                     // by the draft sweep). Only when its absence is confirmed —
@@ -750,12 +788,15 @@ export default function ListingWizard() {
                     const exists = await checkOwnedListingExists(draftListingId, user);
                     if (exists === false) {
                       setData((prev) => ({ ...prev, id: undefined }));
+                      restored = { ...restored, id: undefined };
                     }
                   }
                 } catch (e) {
                   console.warn("Could not refresh listing while loading draft:", e);
                 }
               }
+              const furthest = resumeAt(restored, lostPhotos);
+              if (furthest) setData((prev) => ({ ...prev, furthest_step: furthest }));
             }
           }
           setIsLoadingFromQuery(false);
@@ -796,14 +837,16 @@ export default function ListingWizard() {
           }
 
           if (guestDraft && hasAnyUserInput({ ...createEmptyListingData(), ...guestDraft } as ListingData)) {
-            const { data: hydrated, pairs } = await rehydrateGuestImagesInData(
+            const { data: hydrated, pairs, lostPhotos } = await rehydrateGuestImagesInData(
               { ...(rechnerSeed ? withRechnerFreeChoices(guestDraft) : guestDraft), id: undefined },
               guestImageFilesRef.current
             );
             setGuestImageFiles(pairs);
-            setData((prev) => ({ ...prev, ...hydrated, id: undefined }));
+            const furthest = resumeAt({ ...hydrated, id: undefined }, lostPhotos);
+            const migrated = furthest ? { ...hydrated, furthest_step: furthest } : hydrated;
+            setData((prev) => ({ ...prev, ...migrated, id: undefined }));
             try {
-              await persistDraftRef.current(hydrated);
+              await persistDraftRef.current(migrated);
               window.localStorage.removeItem(GUEST_DRAFT_KEY);
             } catch (e) {
               console.warn("Could not migrate guest draft to a server draft:", e);
@@ -832,12 +875,17 @@ export default function ListingWizard() {
               );
               if (resumable) {
                 setDraftIdSynced(resumable.id);
-                const { data: hydrated, pairs } = await rehydrateGuestImagesInData(
+                const { data: hydrated, pairs, lostPhotos } = await rehydrateGuestImagesInData(
                   resumable.data,
                   guestImageFilesRef.current
                 );
                 setGuestImageFiles(pairs);
-                setData((prev) => ({ ...prev, ...(hydrated as any) }));
+                const furthest = resumeAt(hydrated, lostPhotos);
+                setData((prev) => ({
+                  ...prev,
+                  ...(hydrated as any),
+                  ...(furthest ? { furthest_step: furthest } : {}),
+                }));
                 await router.replace(
                   { pathname: router.pathname, query: { ...router.query, draft: resumable.id } },
                   undefined,
@@ -1050,6 +1098,19 @@ export default function ListingWizard() {
   // creation start.
   const stepsContainerRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
+    const el = stepsContainerRef.current;
+    if (!el) return;
+    const markEdited = () => {
+      stepEditedRef.current = true;
+    };
+    el.addEventListener("input", markEdited, true);
+    el.addEventListener("change", markEdited, true);
+    return () => {
+      el.removeEventListener("input", markEdited, true);
+      el.removeEventListener("change", markEdited, true);
+    };
+  }, []);
+  useEffect(() => {
     if (isEditingExistingListing) return;
     const el = stepsContainerRef.current;
     if (!el) return;
@@ -1071,13 +1132,17 @@ export default function ListingWizard() {
 
   // GA4 listing_step: one event per step reached by moving forward, each step
   // once per wizard visit (going back and forth doesn't re-count). Not for
-  // edits, and not for the jump to step 5 on a Stripe redirect return.
+  // edits, not for the jump to step 5 on a Stripe redirect return and not for
+  // the jump to the step a restored draft reopens at.
   const reportedStepsRef = useRef<Set<number>>(new Set([1]));
   const previousStepRef = useRef(currentStep);
   useEffect(() => {
     const previous = previousStepRef.current;
     previousStepRef.current = currentStep;
+    const restoredTo = restoreJumpStepRef.current;
+    restoreJumpStepRef.current = null;
     if (currentStep <= previous) return;
+    if (restoredTo === currentStep) return;
     if (isEditingExistingListing || router.query.payment_confirmed === "true") return;
     if (reportedStepsRef.current.has(currentStep)) return;
     reportedStepsRef.current.add(currentStep);
@@ -1177,6 +1242,15 @@ export default function ListingWizard() {
                   {currentStep === 1 && <Step1_VehicleData />}
                   {currentStep === 2 && <Step2_LeasingDetails />}
                   {currentStep === 3 && !isGarage && <Step3_PlanSelection />}
+                  {currentStep === 4 && lostGuestPhotos && (
+                    <Alert className="mb-6">
+                      <ImageOff className="h-4 w-4" />
+                      <AlertDescription>
+                        Deine Fotos sind nur auf dem Gerät gespeichert, auf dem du sie hinzugefügt hast. Lade sie hier
+                        bitte nochmals hoch.
+                      </AlertDescription>
+                    </Alert>
+                  )}
                   {currentStep === 4 && <Step4_Images />}
                   {currentStep === 5 && <Step5_PreviewAndPay />}
                 </>

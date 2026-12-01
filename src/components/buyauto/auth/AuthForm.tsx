@@ -7,7 +7,7 @@ import { queueLoginEvent, setUser, track } from "@/lib/analytics";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Terminal } from "lucide-react";
+import { Info, Terminal } from "lucide-react";
 import LoginForm from "./LoginForm";
 import RegisterForm from "./RegisterForm";
 import ResetPasswordForm from "./ResetPasswordForm";
@@ -15,6 +15,7 @@ import UpdatePasswordForm from "./UpdatePasswordForm";
 import GoogleSignInButton from "./GoogleSignInButton";
 import { canOfferGoogleSignIn } from "@/lib/buyauto/googleSignIn";
 import authService from "@/services/authService";
+import { authEmailRedirectUrl } from "@/lib/buyauto/authRedirect";
 import type { LoginFormData, RegisterFormData } from "@/lib/buyauto/schemas";
 
 type AuthView = "login" | "register" | "reset-password" | "update-password";
@@ -24,12 +25,15 @@ interface AuthFormProps {
   initialAccountType?: "private" | "garage";
   /** Sanitised internal path the sign-up confirmation link returns to. */
   returnPath?: string;
+  /** Short note above the form, e.g. why an email link didn't sign the person in. */
+  notice?: string;
 }
 
 export default function AuthForm({
   initialView = "login",
   initialAccountType,
   returnPath,
+  notice,
 }: AuthFormProps = {}) {
   const [currentView, setCurrentView] = useState<AuthView>(initialView);
   // Opened for a garage (?type=garage): a Google sign-up would create a private
@@ -100,16 +104,11 @@ export default function AuthForm({
         garageName: data.garageName,
         city: data.city,
         contactEmail: data.contactEmail,
-        // Paths behind the auth middleware (/dashboard, /admin) would bounce the
-        // link's ?code= into a nested redirect and lose the session: those go
-        // through /auth, which exchanges the code and then forwards.
-        ...(returnPath
-          ? {
-              emailRedirectTo: /^\/(dashboard|admin)(\/|\?|$)/.test(returnPath)
-                ? `${window.location.origin}/auth?redirect=${encodeURIComponent(returnPath)}`
-                : `${window.location.origin}${returnPath}`,
-            }
-          : {}),
+        // On the Supabase Site URL's host, so Supabase accepts it. Paths behind
+        // the auth middleware (/dashboard, /admin) would bounce the link's
+        // ?code= into a nested redirect and lose the session: the helper sends
+        // those through /auth, which exchanges the code and then forwards.
+        ...(returnPath ? { emailRedirectTo: authEmailRedirectUrl(returnPath) } : {}),
       };
       
       await authService.signUp(signUpData);
@@ -274,6 +273,12 @@ export default function AuthForm({
   return (
     <Card className="w-full max-w-md mx-auto shadow-xl shadow-neutral-900/5 border-neutral-200/60">
       <CardContent className="p-6 sm:p-8">
+        {notice && !error && (
+          <Alert className="mb-4">
+            <Info className="h-4 w-4" />
+            <AlertDescription>{notice}</AlertDescription>
+          </Alert>
+        )}
         {error && (
           <Alert variant="destructive" className="mb-4">
             <Terminal className="h-4 w-4" />

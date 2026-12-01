@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { Resend } from "npm:resend@3.2.0";
+import { buildLoginLink } from "../_shared/loginLink.ts";
 
 // One reminder email per owner, listing every draft they still have open.
 //
@@ -106,6 +107,8 @@ function pluralDays(n: number): string {
 type DraftCandidate = {
   entityId: string;
   ownerId: string;
+  /** Path that opens this draft in the wizard (?draft= for drafts, ?edit= for listing rows). */
+  resumePath: string;
   resumeUrl: string;
   vehicleName: string;
   hasVehicleName: boolean;
@@ -267,8 +270,10 @@ function buildHtml(params: {
   drafts: DraftCandidate[];
   totalCount: number;
   dashboardUrl: string;
+  /** The main button: the first draft in the email, as a one-time login link when possible. */
+  ctaUrl: string;
 }): string {
-  const { copy, greeting, drafts, totalCount, dashboardUrl } = params;
+  const { copy, greeting, drafts, totalCount, dashboardUrl, ctaUrl } = params;
   const hidden = totalCount - drafts.length;
 
   const moreRow =
@@ -281,10 +286,6 @@ function buildHtml(params: {
   </td>
 </tr>`
       : "";
-
-  // One draft => send them straight to it; several => the dashboard is the
-  // only sensible single destination.
-  const ctaUrl = totalCount === 1 && drafts[0] ? drafts[0].resumeUrl : dashboardUrl;
 
   return `<!DOCTYPE html>
 <html lang="de">
@@ -325,7 +326,7 @@ function buildHtml(params: {
       </div>
 
       <div style="text-align: center; margin: 24px 0;">
-        <a href="${ctaUrl}" class="button">${escapeHtml(copy.cta)}</a>
+        <a href="${escapeHtml(ctaUrl)}" class="button">${escapeHtml(copy.cta)}</a>
       </div>
 
       <p>Beste Grüsse<br>Ihr BuyAuto Team</p>
@@ -493,6 +494,7 @@ serve(async (req) => {
     candidates.push({
       entityId: row.id,
       ownerId: row.user_id,
+      resumePath: `/inserat-erstellen?draft=${row.id}`,
       resumeUrl: `${SITE_URL}/inserat-erstellen?draft=${row.id}`,
       vehicleName: name,
       hasVehicleName: known,
@@ -546,6 +548,7 @@ serve(async (req) => {
     candidates.push({
       entityId: row.id,
       ownerId,
+      resumePath: `/inserat-erstellen?edit=${row.id}`,
       resumeUrl: `${SITE_URL}/inserat-erstellen?edit=${row.id}`,
       vehicleName: name,
       hasVehicleName: known,
@@ -704,6 +707,18 @@ serve(async (req) => {
       continue;
     }
 
+    // The main button opens the first draft in the email and signs the owner
+    // in on the way: a one-time login link, only when this email goes to the
+    // account's own auth address. Otherwise, or when Supabase is slow or
+    // fails, the plain link (the email is never held up by this).
+    const ctaUrl = await buildLoginLink({
+      admin: supabase,
+      siteUrl: SITE_URL,
+      userId: ownerId,
+      recipientEmail: email,
+      path: mostUrgent.resumePath,
+    });
+
     const sendRes = await resend.emails.send({
       from: "BuyAuto <noreply@email.buyauto.ch>",
       reply_to: "hello@buyauto.ch",
@@ -715,6 +730,7 @@ serve(async (req) => {
         drafts: listed,
         totalCount: ownerDrafts.length,
         dashboardUrl: buildDashboardUrl(profile?.role),
+        ctaUrl,
       }),
     });
 
