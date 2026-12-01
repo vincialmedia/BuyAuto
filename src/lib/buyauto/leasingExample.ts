@@ -15,8 +15,8 @@
  * complete offer whose Barzahlungspreis is the listing's current price. The same
  * checks run in the garage's offer form, on save and on display.
  */
-import { LEASING_AD_RULES, LEASING_MAX_EFFECTIVE_RATE } from "./facts";
-import { formatChf, formatChfRappen, formatPercent, formatSwissInt } from "./format";
+import { LEASING_MAX_EFFECTIVE_RATE } from "./facts";
+import { formatPercent, formatSwissInt } from "./format";
 import { annuityDueFactor, effectivePctFromMonthlyRate, impliedMonthlyRate } from "./leasingMath";
 
 /** Term range the form accepts, in months. */
@@ -37,11 +37,11 @@ export const LEASING_RATE_CHECK_TOLERANCE_PCT = 0.25;
 export const VOLLKASKO_OPTIONS = ["required_not_included", "not_included", "included"] as const;
 export type VollkaskoOption = (typeof VOLLKASKO_OPTIONS)[number];
 
-/** What the example says about Vollkasko (SECO: inkl. or exkl. Vollkaskoversicherung). */
-export const VOLLKASKO_SENTENCE: Record<VollkaskoOption, string> = {
-  required_not_included: "Obligatorische Vollkaskoversicherung nicht inbegriffen.",
-  not_included: "Vollkaskoversicherung nicht inbegriffen.",
-  included: "Vollkaskoversicherung inbegriffen.",
+/** What the example says about Vollkasko (SECO: inkl. or exkl. Vollkaskoversicherung), shown after «Vollkasko». */
+export const VOLLKASKO_LABEL: Record<VollkaskoOption, string> = {
+  required_not_included: "Obligatorisch, nicht inbegriffen",
+  not_included: "Nicht inbegriffen",
+  included: "Inbegriffen",
 };
 
 export interface LeasingTerms {
@@ -193,7 +193,7 @@ export function leasingOfferIssues(input: LeasingOfferInput): LeasingOfferIssue[
   } else if (first > 0 && monthly !== null && monthly > 0 && first < monthly) {
     issues.push({
       field: "first_rate_chf",
-      message: "Die 1. grosse Rate ist kleiner als die Leasingrate. Hat die Offerte keine, lass das Feld leer",
+      message: "Kleiner als die Leasingrate. Ohne 1. grosse Rate das Feld leer lassen",
     });
   }
 
@@ -212,7 +212,7 @@ export function leasingOfferIssues(input: LeasingOfferInput): LeasingOfferIssue[
   }
 
   if (!isVollkaskoOption(input.vollkasko)) {
-    issues.push({ field: "vollkasko", message: "Bitte angeben, ob die Vollkaskoversicherung inbegriffen ist" });
+    issues.push({ field: "vollkasko", message: "Bitte wählen" });
   }
 
   // Cross-checks once every figure is there.
@@ -248,8 +248,8 @@ export function leasingOfferIssues(input: LeasingOfferInput): LeasingOfferIssue[
           field: "interest_rate_pct",
           message:
             check.impliedPct !== null
-              ? `Barzahlungspreis, Raten und Restwert ergeben einen effektiven Jahreszins von ${formatPercent(check.impliedPct)}, eingetragen sind ${formatPercent(rate)}. Prüfe den Zins und die Beträge aus der Offerte`
-              : "Barzahlungspreis, Raten und Restwert ergeben einen viel höheren effektiven Jahreszins als eingetragen. Prüfe den Zins und die Beträge aus der Offerte",
+              ? `Die Beträge ergeben ${formatPercent(check.impliedPct)} Zins, eingetragen sind ${formatPercent(rate)}. Prüfe die Werte aus der Offerte`
+              : "Die Beträge ergeben einen viel höheren Zins als eingetragen. Prüfe die Werte aus der Offerte",
         });
       }
     }
@@ -508,37 +508,4 @@ export function quoteWithDownPayment(terms: LeasingTerms, model: LeasingCalculat
     firstRateChf: anzahlungChf > 0 ? roundRappen(anzahlungChf + monthlyRateChf) : null,
     monthlyRateChf,
   };
-}
-
-function formatAmount(value: number): string {
-  return Number.isInteger(value) ? formatChf(value) : formatChfRappen(value);
-}
-
-/**
- * The Rechnungsbeispiel as sentences: the figures (Barzahlungspreis, 1. grosse
- * Rate, Leasingrate, Laufzeit, Fahrleistung, Restwert, Kaution, effektiver
- * Jahreszins), the Vollkasko sentence, the lessor's company name and the
- * overindebtedness notice. The calculator passes its own label for a choice
- * other than the example.
- */
-export function leasingExampleSentences(quote: LeasingQuote, label = "Rechnungsbeispiel"): string[] {
-  const figures = [`Barzahlungspreis ${formatAmount(quote.priceChf)}`];
-  if (quote.firstRateChf !== null) {
-    figures.push(`1. grosse Rate ${formatChfRappen(quote.firstRateChf)}`);
-    figures.push(`Leasingrate ab dem 2. Monat ${formatChfRappen(quote.monthlyRateChf)}`);
-  } else {
-    figures.push(`Leasingrate ${formatChfRappen(quote.monthlyRateChf)} pro Monat`);
-  }
-  figures.push(`Laufzeit ${quote.termMonths} Monate`);
-  figures.push(`Fahrleistung ${formatSwissInt(quote.kmPerYear)} km pro Jahr`);
-  figures.push(`Restwert ${formatAmount(quote.residualChf)}`);
-  figures.push(quote.depositChf > 0 ? `Kaution ${formatAmount(quote.depositChf)}` : "keine Kaution");
-  figures.push(`effektiver Jahreszins ${formatPercent(quote.effectiveRatePct)}`);
-
-  return [
-    `${label}: ${figures.join(", ")}.`,
-    VOLLKASKO_SENTENCE[quote.vollkasko],
-    `Leasinggesellschaft: ${quote.lessorName}.`,
-    LEASING_AD_RULES.overindebtednessNotice,
-  ];
 }

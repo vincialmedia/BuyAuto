@@ -25,8 +25,8 @@ import type { LeasingCalculatorProps } from "@/components/buyauto/detail/Leasing
 import { cn } from "@/lib/utils";
 import { GarageMiniBanner } from "@/components/buyauto/detail/GarageMiniBanner";
 import { hasNewLeasingFinancing, KAUFART_LABEL, kaufartOf } from "@/lib/buyauto/kaufart";
-import { formatChf, formatChfRappen, formatSwissInt, pluralize } from "@/lib/buyauto/format";
-import { leasingExampleQuote, leasingExampleSentences, leasingTermsForListing } from "@/lib/buyauto/leasingExample";
+import { formatChf, formatSwissInt, pluralize } from "@/lib/buyauto/format";
+import { leasingTermsForListing } from "@/lib/buyauto/leasingExample";
 
 // Server-rendered (its explanation belongs in the server HTML); loaded as its own chunk.
 const LeasingCalculator = dynamic<LeasingCalculatorProps>(() =>
@@ -131,7 +131,6 @@ export function ListingDetailV2({
   // (server HTML) and the calculator.
   const hasLeasing = !isTakeover && hasNewLeasingFinancing(listing);
   const leasingTerms = hasLeasing ? leasingTermsForListing(leasingOffer, purchasePriceChf) : null;
-  const leasingExample = leasingTerms ? leasingExampleQuote(leasingTerms) : null;
 
   // Leasingübernahme facts: effective values from the listing transform.
   const takeoverRateChf = isTakeover && listing.pricePerMonthCHF > 0 ? listing.pricePerMonthCHF : null;
@@ -290,20 +289,6 @@ export function ListingDetailV2({
                     </div>
                   )}
 
-                  {leasingExample && (
-                    <div className="mt-3 rounded-2xl bg-white/10 border border-white/10 px-3 py-2 text-sm text-white/85">
-                      <div className="font-semibold text-white">
-                        Leasing: {formatChfRappen(leasingExample.monthlyRateChf)} pro Monat
-                        {leasingExample.firstRateChf !== null ? " ab dem 2. Monat" : ""}
-                      </div>
-                      <div className="mt-1 space-y-1 text-xs leading-relaxed text-white/80">
-                        {leasingExampleSentences(leasingExample).map((sentence) => (
-                          <p key={sentence}>{sentence}</p>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
                   <div className="mt-4 flex items-center gap-2 text-xs text-white/60">
                     <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/10">
                       <FileText className="h-3.5 w-3.5" />
@@ -340,6 +325,10 @@ export function ListingDetailV2({
                 <FactGrid items={vehicleFacts} />
               </div>
             </div>
+
+            {/* Right below the price: the rate always stands with the lessor's example. Keyed by
+                listing: the page component is reused between listings, its slider must not be. */}
+            {leasingTerms && <LeasingCalculator key={listing.id} terms={leasingTerms} />}
 
             {listing.description && listing.description.trim() && (
               <section className="bg-white rounded-3xl border border-neutral-200/60 shadow-sm p-6 sm:p-8">
@@ -500,9 +489,6 @@ export function ListingDetailV2({
                 />
               </div>
             )}
-
-            {/* Keyed by listing: the page component is reused between listings, its slider must not be. */}
-            {leasingTerms && <LeasingCalculator key={listing.id} terms={leasingTerms} />}
 
             {(() => {
               const loc = (listing.location ?? "").trim();

@@ -1,117 +1,180 @@
-import { useMemo, useState } from "react";
-import { Card, CardContent } from "@/components/ui/card";
+import { useId, useMemo, useState } from "react";
+import { Calculator, Minus, Plus } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
-import { formatChf, formatChfRappen, formatPercent } from "@/lib/buyauto/format";
-// Single source of truth for the leasing numbers: the same module builds the
-// Rechnungsbeispiel on the listing page. Never copy the math inline here.
+import { cn } from "@/lib/utils";
+import { LEASING_AD_RULES } from "@/lib/buyauto/facts";
+import { formatChf, formatChfRappen, formatPercent, formatSwissInt } from "@/lib/buyauto/format";
+// Single source of truth for the leasing numbers. Never copy the math inline here.
 import {
   downPaymentAtStep,
   leasingCalculatorModel,
   leasingExampleQuote,
-  leasingExampleSentences,
   quoteWithDownPayment,
+  VOLLKASKO_LABEL,
   type LeasingTerms,
 } from "@/lib/buyauto/leasingExample";
-
-export interface LeasingCalculatorProps {
-  terms: LeasingTerms;
-}
 
 function formatAmount(value: number): string {
   return Number.isInteger(value) ? formatChf(value) : formatChfRappen(value);
 }
 
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-neutral-500">{label}</dt>
+      <dd className="mt-0.5 text-sm font-semibold text-neutral-900 break-words">{value}</dd>
+    </div>
+  );
+}
+
+function StepButton(props: { label: string; disabled: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={props.label}
+      disabled={props.disabled}
+      onClick={props.onClick}
+      className="h-9 w-9 shrink-0 rounded-full border border-neutral-200 bg-white text-neutral-700 flex items-center justify-center shadow-sm transition-colors hover:border-neutral-300 hover:text-neutral-900 disabled:opacity-40 disabled:cursor-not-allowed"
+    >
+      {props.children}
+    </button>
+  );
+}
+
+export interface LeasingCardProps {
+  terms: LeasingTerms;
+  /** With the Anzahlung slider (listing page). Off for previews and summaries. */
+  interactive?: boolean;
+  className?: string;
+}
+
 /**
- * How the rate changes with a higher Anzahlung. Everything else (term, km,
- * Restwert, the lessor's rate) stays as in the lessor's Rechnungsbeispiel, so
- * no BuyAuto assumption enters the result. Server-rendered: the explanation and
- * the full details next to the rate are part of the page's HTML.
+ * The leasing offer of a listing: one big rate, the lessor's example as a short
+ * fact list right next to it (everything a leasing ad has to state), and on the
+ * listing page a slider for a higher Anzahlung. Term, km, Restwert and the
+ * lessor's rate stay as in the example, so no BuyAuto assumption enters a
+ * result. Server-rendered, explanation included (collapsed).
  */
-export function LeasingCalculator({ terms }: LeasingCalculatorProps) {
+export function LeasingCard({ terms, interactive = false, className }: LeasingCardProps) {
+  const headingId = useId();
+  const sliderLabelId = useId();
   const example = useMemo(() => leasingExampleQuote(terms), [terms]);
-  const model = useMemo(() => leasingCalculatorModel(terms), [terms]);
+  const model = useMemo(() => (interactive ? leasingCalculatorModel(terms) : null), [interactive, terms]);
   // The slider runs over steps; step 0 is the example's Anzahlung, Rappen included.
   const [step, setStep] = useState(0);
 
-  if (!model) return null;
-
-  const quote = quoteWithDownPayment(terms, model, downPaymentAtStep(model, step));
+  const quote = model ? quoteWithDownPayment(terms, model, downPaymentAtStep(model, step)) : example;
   const isExample = quote.downPaymentChf === example.downPaymentChf;
-  const downPaymentShare = (quote.downPaymentChf / terms.priceChf) * 100;
+  const setStepClamped = (next: number) => setStep(model ? Math.min(model.stepCount, Math.max(0, next)) : 0);
 
   return (
-    <Card className="border-neutral-200/60 shadow-sm bg-white rounded-3xl overflow-hidden">
-      <CardContent className="p-6">
-        <div className="mb-5">
-          <h3 className="text-lg font-semibold text-neutral-900 tracking-tight">Leasingrechner: mehr Anzahlung</h3>
-          <p className="text-sm text-neutral-600 mt-1">
-            So ändert sich die Rate, wenn du mehr anzahlst. Laufzeit, Fahrleistung und Restwert bleiben wie im
-            Rechnungsbeispiel von {terms.lessorName}.
+    <section
+      aria-labelledby={headingId}
+      className={cn("bg-white rounded-3xl border border-neutral-200/60 shadow-sm p-6 sm:p-8", className)}
+    >
+      <div className="flex items-center gap-3">
+        <div className="w-10 h-10 bg-neutral-100 rounded-2xl flex items-center justify-center">
+          <Calculator className="w-5 h-5 text-neutral-700" />
+        </div>
+        <h2 id={headingId} className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-900">
+          Leasing
+        </h2>
+      </div>
+
+      <div className="mt-5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className="text-4xl sm:text-5xl font-bold tracking-tight tabular-nums text-neutral-900">
+          {formatChfRappen(quote.monthlyRateChf)}
+        </span>
+        <span className="text-base text-neutral-500">
+          pro Monat{quote.firstRateChf !== null ? ", ab dem 2. Monat" : ""}
+        </span>
+      </div>
+
+      <ul className="mt-4 flex flex-wrap gap-2 text-sm">
+        <li className="rounded-full bg-neutral-100 px-3 py-1.5 font-medium text-neutral-800">{quote.termMonths} Monate</li>
+        <li className="rounded-full bg-neutral-100 px-3 py-1.5 font-medium text-neutral-800">
+          {formatSwissInt(quote.kmPerYear)} km pro Jahr
+        </li>
+        <li className="rounded-full bg-neutral-900 px-3 py-1.5 font-semibold text-white">
+          Effektiver Jahreszins {formatPercent(quote.effectiveRatePct)}
+        </li>
+      </ul>
+
+      {model && (
+        <div className="mt-6 rounded-2xl bg-neutral-50 border border-neutral-200/60 p-4 sm:p-5">
+          <div className="flex items-baseline justify-between gap-3">
+            <span id={sliderLabelId} className="text-sm font-medium text-neutral-900">
+              Anzahlung
+            </span>
+            <output aria-live="polite" className="text-lg font-semibold tabular-nums text-neutral-900">
+              {formatAmount(quote.downPaymentChf)}
+            </output>
+          </div>
+          <div className="mt-3 flex items-center gap-3">
+            <StepButton label="Weniger Anzahlung" disabled={step <= 0} onClick={() => setStepClamped(step - 1)}>
+              <Minus className="h-4 w-4" />
+            </StepButton>
+            <Slider
+              className="flex-1"
+              value={[Math.min(model.stepCount, Math.max(0, step))]}
+              min={0}
+              max={model.stepCount}
+              step={1}
+              onValueChange={(v) => setStepClamped(v[0] ?? 0)}
+              aria-labelledby={sliderLabelId}
+              thumbAriaValueText={formatAmount(quote.downPaymentChf)}
+            />
+            <StepButton label="Mehr Anzahlung" disabled={step >= model.stepCount} onClick={() => setStepClamped(step + 1)}>
+              <Plus className="h-4 w-4" />
+            </StepButton>
+          </div>
+          <div className="mt-1.5 hidden sm:flex justify-between px-12 text-xs text-neutral-500 tabular-nums">
+            <span>{formatAmount(model.minDownPaymentChf)}</span>
+            <span>{formatAmount(model.maxDownPaymentChf)}</span>
+          </div>
+        </div>
+      )}
+
+      <div className="mt-6">
+        <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          {isExample ? "Rechnungsbeispiel" : "Deine Berechnung"}
+        </p>
+        <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-4">
+          <Fact label="Barzahlungspreis" value={formatAmount(terms.priceChf)} />
+          {quote.firstRateChf !== null && <Fact label="1. grosse Rate" value={formatChfRappen(quote.firstRateChf)} />}
+          <Fact label="Restwert" value={formatAmount(quote.residualChf)} />
+          <Fact label="Kaution" value={quote.depositChf > 0 ? formatAmount(quote.depositChf) : "Keine"} />
+          <Fact label="Vollkasko" value={VOLLKASKO_LABEL[quote.vollkasko]} />
+          <Fact label="Leasinggesellschaft" value={quote.lessorName} />
+        </dl>
+      </div>
+
+      <div className="mt-6 space-y-1 text-xs leading-relaxed text-neutral-600">
+        <p>{LEASING_AD_RULES.overindebtednessNotice}</p>
+        <p>Unverbindlich. Die Offerte erstellt die Leasinggesellschaft.</p>
+      </div>
+
+      {model && (
+        <details className="mt-3 text-xs text-neutral-600">
+          <summary className="cursor-pointer select-none font-medium text-neutral-700 hover:text-neutral-900">
+            So wird gerechnet
+          </summary>
+          <p className="mt-2 leading-relaxed">
+            Anzahlung, Raten und der Restwert am Vertragsende ergeben zusammen, auf heute abgezinst, den
+            Barzahlungspreis, wie im Rechnungsbeispiel. Zahlst du mehr an, sinkt die Rate entsprechend. Abgezinst wird
+            mit dem Zins, der in den Zahlen des Rechnungsbeispiels steckt; die Rate ist auf den Rappen aufgerundet.
           </p>
-        </div>
-
-        <div className="rounded-2xl border border-neutral-200/60 bg-neutral-50 p-4">
-          <div className="text-sm font-medium text-neutral-600">
-            {quote.firstRateChf !== null ? "Leasingrate ab dem 2. Monat" : "Leasingrate pro Monat"}
-          </div>
-          <div className="mt-2 text-4xl sm:text-5xl font-bold tracking-tight text-neutral-900">
-            {formatChfRappen(quote.monthlyRateChf)}
-          </div>
-
-          {quote.firstRateChf !== null && (
-            <p className="text-sm text-neutral-600 mt-2">
-              1. grosse Rate: <span className="font-medium text-neutral-900">{formatChfRappen(quote.firstRateChf)}</span>
-              <span className="text-neutral-500"> (Anzahlung {formatAmount(quote.downPaymentChf)} und erste Monatsrate)</span>
-            </p>
-          )}
-
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <div className="rounded-full bg-primary/10 px-4 py-2 text-sm font-semibold text-primary ring-1 ring-primary/25 cursor-default select-none">
-              Effektiver Jahreszins {formatPercent(quote.effectiveRatePct)}
-            </div>
-            <div className="rounded-full bg-white px-4 py-2 text-sm font-medium text-neutral-800 ring-1 ring-neutral-200 cursor-default select-none">
-              Restwert {formatAmount(quote.residualChf)}
-            </div>
-          </div>
-
-          <div className="mt-4 space-y-1 text-xs text-neutral-600 leading-relaxed">
-            {leasingExampleSentences(quote, isExample ? "Rechnungsbeispiel" : "Deine Berechnung").map((sentence) => (
-              <p key={sentence}>{sentence}</p>
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-6 space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-sm font-medium text-neutral-900">Anzahlung</p>
-            <p className="text-sm text-neutral-600">
-              {formatAmount(quote.downPaymentChf)} ({formatPercent(downPaymentShare, 0)} des Barzahlungspreises)
-            </p>
-          </div>
-          <Slider
-            value={[Math.min(model.stepCount, Math.max(0, step))]}
-            min={0}
-            max={model.stepCount}
-            step={1}
-            onValueChange={(v) => setStep(v[0] ?? 0)}
-            aria-label="Anzahlung in Franken"
-            thumbAriaValueText={formatAmount(quote.downPaymentChf)}
-          />
-          <p className="text-xs text-neutral-500">
-            Anzahlung im Rechner: {formatAmount(model.minDownPaymentChf)} bis {formatAmount(model.maxDownPaymentChf)}.
-          </p>
-        </div>
-
-        <div className="mt-5 space-y-2 text-xs text-neutral-600 leading-relaxed">
-          <p>
-            So rechnet der Rechner: Anzahlung, Raten und der Restwert am Vertragsende ergeben zusammen, auf heute
-            abgezinst, den Barzahlungspreis, wie im Rechnungsbeispiel. Zahlst du mehr an, sinkt die Rate entsprechend.
-            Abgezinst wird mit dem Zins, der in den Zahlen des Rechnungsbeispiels steckt; die Rate ist auf den Rappen
-            aufgerundet.
-          </p>
-          <p>Unverbindlich. Die verbindliche Offerte erstellt die Leasinggesellschaft.</p>
-        </div>
-      </CardContent>
-    </Card>
+        </details>
+      )}
+    </section>
   );
+}
+
+export interface LeasingCalculatorProps {
+  terms: LeasingTerms;
+}
+
+/** The listing page's leasing card, with the Anzahlung slider. */
+export function LeasingCalculator({ terms }: LeasingCalculatorProps) {
+  return <LeasingCard terms={terms} interactive />;
 }

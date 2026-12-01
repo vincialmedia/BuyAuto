@@ -18,20 +18,18 @@ import {
   monthlyRateFromEffectivePct,
 } from "../src/lib/buyauto/leasingMath";
 import {
-  VOLLKASKO_SENTENCE,
   downPaymentAtStep,
   impliedEffectiveRatePct,
   leasingCalculatorModel,
   leasingRateCheck,
   leasingExampleQuote,
-  leasingExampleSentences,
   leasingOfferIssues,
   leasingTermsForListing,
   leasingTermsFromOffer,
   quoteWithDownPayment,
   type LeasingTerms,
 } from "../src/lib/buyauto/leasingExample";
-import { LEASING_AD_RULES, LEASING_MAX_EFFECTIVE_RATE } from "../src/lib/buyauto/facts";
+import { LEASING_MAX_EFFECTIVE_RATE } from "../src/lib/buyauto/facts";
 import { formatPercent } from "../src/lib/buyauto/format";
 
 const close = (actual: number, expected: number, tolerance: number, label: string) =>
@@ -179,27 +177,12 @@ assert.equal(example.firstRateChf, 3336.12);
 assert.equal(example.downPaymentChf, 2990);
 assert.equal(example.residualChf, 13455);
 
-const sentences = leasingExampleSentences(example);
-const text = sentences.join(" ");
-const order = [
-  "Rechnungsbeispiel: Barzahlungspreis CHF 29'900",
-  "1. grosse Rate CHF 3'336.12",
-  "Leasingrate ab dem 2. Monat CHF 346.12",
-  "Laufzeit 48 Monate",
-  "Fahrleistung 10'000 km pro Jahr",
-  "Restwert CHF 13'455",
-  "keine Kaution",
-  `effektiver Jahreszins ${formatPercent(3.99)}.`,
-  VOLLKASKO_SENTENCE.required_not_included,
-  "Leasinggesellschaft: Muster Leasing AG.",
-  LEASING_AD_RULES.overindebtednessNotice,
-];
-let cursor = -1;
-for (const part of order) {
-  const at = text.indexOf(part);
-  assert.ok(at > cursor, `Rechnungsbeispiel: «${part}» missing or out of order in «${text}»`);
-  cursor = at;
-}
+assert.equal(example.depositChf, 0);
+assert.equal(example.termMonths, 48);
+assert.equal(example.kmPerYear, 10000);
+assert.equal(example.effectiveRatePct, 3.99);
+assert.equal(example.lessorName, "Muster Leasing AG");
+assert.equal(example.vollkasko, "required_not_included");
 assert.equal(formatPercent(3.99), "3.99 %");
 
 // Without a 1. grosse Rate, with a Kaution, Vollkasko included.
@@ -215,11 +198,9 @@ assert.equal(formatPercent(3.99), "3.99 %");
   const quote = leasingExampleQuote(plain);
   assert.equal(quote.firstRateChf, null);
   assert.equal(quote.downPaymentChf, 0);
-  const plainText = leasingExampleSentences(quote).join(" ");
-  assert.ok(!plainText.includes("1. grosse Rate"));
-  assert.ok(plainText.includes("Leasingrate CHF 410.50 pro Monat"));
-  assert.ok(plainText.includes("Kaution CHF 1'500"));
-  assert.ok(plainText.includes(VOLLKASKO_SENTENCE.included));
+  assert.equal(quote.monthlyRateChf, 410.5);
+  assert.equal(quote.depositChf, 1500);
+  assert.equal(quote.vollkasko, "included");
 }
 
 // The figures check: the effective rate the example implies.
@@ -348,7 +329,6 @@ close(impliedEffectiveRatePct(terms) as number, 3.99, 0.02, "implied effective r
   assert.ok(cembra);
   const quote = leasingExampleQuote(cembra);
   assert.equal(quote.monthlyRateChf, 317.65);
-  assert.ok(leasingExampleSentences(quote)[0].includes("Leasingrate CHF 317.65 pro Monat"));
   close(impliedEffectiveRatePct(cembra) as number, 8.25, 0.01, "Cembra implied effective rate through the offer");
 }
 
