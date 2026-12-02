@@ -19,9 +19,11 @@ import {
   changesSellerFields,
   listingRowFields,
   listingRowVersion,
+  planChangesThroughPayment,
   restoredFromDraftAndRow,
   rowAlignment,
   rowAlignmentAfterSave,
+  rowOwnState,
   toWizardPatchFromListing,
 } from "../src/components/buyauto/create-listing/listingRowPatch";
 import { isKnownDraftVersion, rememberDraftVersion } from "../src/services/listingDraftVersions";
@@ -421,6 +423,9 @@ const knownOctober = rowAlignment({ ...row, contract_end_date: "2028-10-01" }) a
 const novemberRedate = { ...ownRedate, contract_end_date: "2028-11-01" };
 assert.deepEqual(rowAlignmentAfterSave({ known: knownOctober, saved: novemberRedate, payload: monthsPayload, now: new Date("2026-11-30T23:00:01Z") }), rowAlignment(novemberRedate));
 assert.deepEqual(rowAlignmentAfterSave({ known: knownOctober, saved: novemberRedate, payload: monthsPayload, now: new Date("2026-12-01T01:00:00Z") }), knownOctober);
+// Back by an hour, not more: 00:59 in Zurich still reaches November, 01:00:01 doesn't.
+assert.deepEqual(rowAlignmentAfterSave({ known: knownOctober, saved: novemberRedate, payload: monthsPayload, now: new Date("2026-11-30T23:59:00Z") }), rowAlignment(novemberRedate));
+assert.deepEqual(rowAlignmentAfterSave({ known: knownOctober, saved: novemberRedate, payload: monthsPayload, now: new Date("2026-12-01T00:00:01Z") }), knownOctober);
 // More than 1200 months date the contract 1200 months on, as the trigger does.
 const knownLong = rowAlignment({ ...row, remaining_months: 1500, contract_end_date: "2126-11-01" }) as Draft;
 const longRedate = { ...ownRedate, remaining_months: 1500, contract_end_date: "2126-12-01" };
@@ -478,6 +483,34 @@ rememberDraftVersion({ id: "draft-4", updated_at: "v59" });
 assert.deepEqual(
   ["v9", "v10", "v59"].map((v) => isKnownDraftVersion({ id: "draft-4", updated_at: v })),
   [false, true, true]
+);
+
+// A paid listing's plan changes only through the payment (a free plan's
+// publish marks the listing paid too); every other state saves it with the steps.
+assert.equal(planChangesThroughPayment({ payment_status: "paid" }), true);
+for (const paymentStatus of [null, undefined, "requires_payment", "pending", "refunded", "failed"]) {
+  assert.equal(planChangesThroughPayment({ payment_status: paymentStatus }), false, String(paymentStatus));
+}
+assert.equal(planChangesThroughPayment(null), false);
+assert.equal(planChangesThroughPayment(undefined), false);
+
+// «Bearbeiten», a tab return that keeps the unsaved work: the row's status
+// and payment still come in, and nothing else.
+const editPage = {
+  ...createEmptyListingData(),
+  ...toWizardPatchFromListing({ ...row, status: "published", payment_status: "paid", price_plan: "standard" }, createEmptyListingData()),
+  ...rowAlignment({ ...row, status: "published", payment_status: "paid", price_plan: "standard" }),
+  price_plan: "extended",
+  km: 61000,
+} as ListingData;
+assert.deepEqual(rowOwnState({ ...row, status: "draft", payment_status: "paid", price_plan: "standard" }, editPage), { status: "draft", payment_status: "paid" });
+assert.deepEqual(rowOwnState({ ...row, status: "archived", payment_status: "refunded" }, editPage), { status: "archived", payment_status: "refunded" });
+// As a merge takes them: a row without them leaves the page's.
+assert.deepEqual(rowOwnState({ ...row, status: undefined, payment_status: null }, editPage), { status: "published", payment_status: "paid" });
+// The status and payment aren't seller fields: such a row is still the version the page knows.
+assert.equal(
+  listingRowVersion({ ...row, status: "draft", payment_status: "paid", price_plan: "standard" }),
+  (editPage as Draft).listing_row_version
 );
 
 console.log("test-wizard-resume: all checks passed");

@@ -58,8 +58,9 @@ export const toWizardPatchFromListing = (listing: any, prev: ListingData): Parti
     title_suffix: (listing as any)?.title_suffix ?? (prev as any)?.title_suffix ?? null,
 
     price_plan: (listing?.price_plan ?? prev.price_plan) as any,
-    // listings.price_plan is only ever written by Step 3's submit (it has no
-    // DB default), so a non-null value is a genuine user choice — mark it as
+    // listings.price_plan has no DB default and is only written with a plan
+    // the seller chose (the Step 2 and Step 3 saves, the checkout, the
+    // payment), so a non-null value is a genuine user choice — mark it as
     // such so Step 3 doesn't replace it with the Verlängert default.
     ...(listing?.price_plan ? { plan_choice_v2: true } : {}),
     // Edit-mode anchors: the server row's plan and payment state, kept
@@ -97,6 +98,31 @@ export const toWizardPatchFromListing = (listing: any, prev: ListingData): Parti
     drivetrain: listing?.drivetrain ?? (prev as any)?.drivetrain,
     first_registration: listing?.first_registration ?? (prev as any)?.first_registration,
   };
+};
+
+/**
+ * A paid listing changes its plan only through the payment: Step 5 sends the
+ * plan change to /api/billing/prepare, and the payment's fulfillment writes the
+ * new plan. A step save before that leaves the row's plan alone; otherwise
+ * prepare finds the listing on the new plan already and refuses the change.
+ * Free plans count too: their publish marks the listing paid.
+ */
+export const planChangesThroughPayment = (data: unknown): boolean =>
+  (data as { payment_status?: unknown } | null | undefined)?.payment_status === "paid";
+
+/**
+ * The row's own state that Step 5 decides on and that changes without any
+ * seller field: the status (archived or set back to draft in the dashboard,
+ * published on another device) and the payment. «Bearbeiten» reads it again on
+ * every load, also when it keeps the seller's unsaved work because the seller
+ * fields are as the page last matched them. Taken as toWizardPatchFromListing
+ * takes it.
+ */
+export type RowOwnState = { status?: unknown; payment_status?: unknown };
+
+export const rowOwnState = (listing: unknown, prev: ListingData): RowOwnState => {
+  const patch = toWizardPatchFromListing(listing, prev) as RowOwnState;
+  return { status: patch.status, payment_status: patch.payment_status };
 };
 
 /**

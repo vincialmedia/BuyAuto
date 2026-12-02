@@ -15,7 +15,9 @@ import {
   listingRowVersion,
   restoredFromDraftAndRow,
   rowAlignment,
+  rowOwnState,
   toWizardPatchFromListing,
+  type RowOwnState,
 } from "./listingRowPatch";
 import { useAuth } from "@/contexts/AuthContext";
 import { checkOwnedListingExists, getListingByIdForOwner, type ListingUpdatePayload } from "@/services/createListingService";
@@ -894,10 +896,11 @@ export default function ListingWizard() {
         if (typeof editQuery === "string" && editQuery.length > 0) {
           const listing = await getListingByIdForOwner(editQuery, user);
           // A later run (a tab return) that reads back the listing this page
-          // edits, unchanged since the page last matched it, brings nothing:
-          // what isn't saved yet stays (a looked-up Typenschein, photos added
-          // or removed on Step 4), and Step 5 still compares a plan picked on
-          // Step 3 with the paid one. A row changed elsewhere still comes in.
+          // edits, unchanged since the page last matched it, brings in only
+          // the row's own state: what isn't saved yet stays (a looked-up
+          // Typenschein, photos added or removed on Step 4), and Step 5 still
+          // compares a plan picked on Step 3 with the paid one. A row changed
+          // elsewhere still comes in.
           const unchanged =
             laterRun &&
             listing &&
@@ -910,6 +913,17 @@ export default function ListingWizard() {
               ...toWizardPatchFromListing(listing, prev),
               ...rowAlignment(listing),
             }));
+          } else if (listing) {
+            // The status and the payment can change elsewhere without a seller
+            // field (archived or set back to draft in the dashboard, published
+            // on another device), and Step 5 decides on them.
+            setData((prev) => {
+              const own = rowOwnState(listing, prev);
+              const page = prev as ListingData & RowOwnState;
+              return page.status === own.status && page.payment_status === own.payment_status
+                ? prev
+                : ({ ...prev, ...own } as ListingData);
+            });
           }
           setIsLoadingFromQuery(false);
           return;
