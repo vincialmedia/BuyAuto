@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/router";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -9,8 +9,9 @@ import { Reorder } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { uploadListingImages } from "@/services/storageService";
 import { useWizard } from "./ListingWizard";
+import { rowAlignmentAfterSave } from "./listingRowPatch";
 import { useToast } from '@/hooks/use-toast';
-import { createOrUpdateListing } from '@/services/createListingService';
+import { createOrUpdateListing, effectiveListingPayload } from '@/services/createListingService';
 import { uploadOptimizedImage } from "@/services/storageService";
 import { removeGuestImage, saveGuestImages } from "@/lib/buyauto/guestImageStore";
 
@@ -36,9 +37,37 @@ export function Step4_Images() {
   const [imageItems, setImageItems] = useState<ImageItem[]>(() =>
     images.map((url: string, index: number) => ({ id: `${index}-${Date.now()}`, url }))
   );
+  // The photos, the Titelbild and the limit as they stand now, for an upload
+  // that ends after a change (a removal, a reorder, a new Titelbild, a restore).
+  const latestRef = useRef({ images, coverImageIndex, maxPhotos });
+  latestRef.current = { images, coverImageIndex, maxPhotos };
+  // Photos picked and still uploading: they count towards the limit.
+  const uploadingRef = useRef(0);
+  const syncedItemsRef = useRef(0);
+
+  // The list for these photos: items already shown keep their id.
+  const itemsFor = useCallback((items: ImageItem[], urls: string[]): ImageItem[] => {
+    if (items.length === urls.length && items.every((item, index) => item.url === urls[index])) return items;
+    const shown = new Map(items.map((item) => [item.url, item]));
+    return urls.map((url) => {
+      const item = shown.get(url);
+      shown.delete(url);
+      return item ?? { id: `synced-${(syncedItemsRef.current += 1)}`, url };
+    });
+  }, []);
+
+  // The photos can change while this step is open (a draft restored from
+  // another device, the listing row read back on tab return). Show those, so
+  // the next add, removal or reorder starts from them, not from the list the
+  // step was opened with.
+  const imagesKey = JSON.stringify(images);
+  useEffect(() => {
+    const urls = JSON.parse(imagesKey) as string[];
+    setImageItems((items) => itemsFor(items, urls));
+  }, [imagesKey, itemsFor]);
 
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
-    if ((imageItems.length + acceptedFiles.length) > maxPhotos) {
+    if ((imageItems.length + uploadingRef.current + acceptedFiles.length) > maxPhotos) {
       toast({
         title: "Limit erreicht",
         description: `Du kannst maximal ${maxPhotos} Bilder hochladen.`,
@@ -73,24 +102,34 @@ export function Step4_Images() {
       return;
     }
 
+    uploadingRef.current += acceptedFiles.length;
     setIsUploading(true);
     try {
       const newUrls = await uploadListingImages(acceptedFiles, user.id);
-      const newImageItems = newUrls.map((url, index) => ({ id: `${url}-${index}`, url }));
-      
-      const updatedItems = [...imageItems, ...newImageItems];
-      setImageItems(updatedItems);
-      
-      const updatedUrls = updatedItems.map(item => item.url);
-      updateData({ 
-        images: updatedUrls, 
-        cover_image_index: coverImageIndex < updatedUrls.length ? coverImageIndex : 0 
+
+      // Added to the photos as they are now, with the Titelbild where it is
+      // now. A restore during the upload can leave less room than at the pick.
+      const latest = latestRef.current;
+      const added = newUrls.slice(0, Math.max(0, latest.maxPhotos - latest.images.length));
+      const updatedUrls = [...latest.images, ...added];
+      setImageItems((items) => itemsFor(items, updatedUrls));
+      updateData({
+        images: updatedUrls,
+        cover_image_index: latest.coverImageIndex < updatedUrls.length ? latest.coverImageIndex : 0,
       });
 
-      toast({
-        title: "Upload erfolgreich",
-        description: `${acceptedFiles.length} Bild(er) erfolgreich hochgeladen.`,
-      });
+      if (added.length < newUrls.length) {
+        toast({
+          title: "Limit erreicht",
+          description: `Du kannst maximal ${latest.maxPhotos} Bilder hochladen.`,
+          variant: "destructive",
+        });
+      } else {
+        toast({
+          title: "Upload erfolgreich",
+          description: `${acceptedFiles.length} Bild(er) erfolgreich hochgeladen.`,
+        });
+      }
     } catch (error) {
       console.error("Upload failed:", error);
       toast({
@@ -99,9 +138,10 @@ export function Step4_Images() {
         variant: "destructive",
       });
     } finally {
-      setIsUploading(false);
+      uploadingRef.current -= acceptedFiles.length;
+      setIsUploading(uploadingRef.current > 0);
     }
-  }, [user, imageItems, maxPhotos, updateData, coverImageIndex, toast, guestImageFiles, setGuestImageFiles]);
+  }, [user, imageItems, maxPhotos, updateData, coverImageIndex, toast, guestImageFiles, setGuestImageFiles, itemsFor]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -169,6 +209,15 @@ export function Step4_Images() {
       return;
     }
 
+    if (!data.id && !(isGarage && !isEditingExistingListing)) {
+      // Signed in without a listing row yet (a guest draft restored after
+      // sign-in): writing only the photos would insert an incomplete row.
+      // The photos stay in wizard state; Step 5 creates the row with them,
+      // as for a guest.
+      nextStep();
+      return;
+    }
+
     setIsUpdating(true);
     try {
       if (isGarage && !isEditingExistingListing) {
@@ -181,15 +230,16 @@ export function Step4_Images() {
 
         await persistDraft(nextDraftData);
       } else {
-        await createOrUpdateListing(
-          {
-            id: data.id,
-            images: data.images,
-            cover_image_index: data.cover_image_index || 0,
-            ...(typeof data.deal_type === "string" ? { deal_type: data.deal_type } : {}),
-          },
-          user
-        );
+        const imagesPayload = {
+          id: data.id,
+          images: data.images,
+          cover_image_index: data.cover_image_index || 0,
+          ...(typeof data.deal_type === "string" ? { deal_type: data.deal_type } : {}),
+        };
+        const saved = await createOrUpdateListing(imagesPayload, user);
+        // The row as saved now: a draft restored later keeps newer work only
+        // while the row is still this version.
+        if (saved) updateData(rowAlignmentAfterSave({ known: data, saved, payload: effectiveListingPayload(imagesPayload) }));
       }
 
       toast({

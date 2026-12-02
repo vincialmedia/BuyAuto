@@ -34,16 +34,34 @@ Now that the *delivery* is fixed, you can fix the *content* to remove Supabase r
 1. In Supabase Dashboard, go to **Authentication** → **Email Templates**.
 2. Select **Confirm Signup**.
 3. Edit the **Subject**: e.g., `Confirm your registration on BuyAuto`
-4. Edit the **Body** (HTML). You can use standard HTML here.
+4. Edit the **Body** (HTML). You can use standard HTML here. The full BuyAuto template is `CONFIRMATION_EMAIL_TEMPLATE.html` in the repo root.
    
    **Basic Clean Template Example:**
    ```html
    &lt;h2&gt;Welcome to BuyAuto!&lt;/h2&gt;
    &lt;p&gt;Please confirm your email address to activate your account.&lt;/p&gt;
-   &lt;p&gt;&lt;a href="{{ .ConfirmationURL }}" style="background-color: #000; color: #fff; padding: 10px 20px; text-decoration: none; border-radius: 5px;"&gt;Confirm Email&lt;/a&gt;&lt;/p&gt;
-   &lt;p&gt;Or copy this link: {{ .ConfirmationURL }}&lt;/p&gt;
+   &lt;p&gt;&lt;a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next={{ .RedirectTo }}" style="background-color: #000; color: #fff; padding: 10px 20px; text-decoration: none; border-radius: 5px;"&gt;Confirm Email&lt;/a&gt;&lt;/p&gt;
+   &lt;p&gt;Or copy this link: {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next={{ .RedirectTo }}&lt;/p&gt;
    ```
 5. Click **Save**.
+
+### The links in the auth emails
+
+Every link points to `/auth/confirm`, which signs the person in with the one-time token in whatever browser opens the email (a mail app's built-in browser, another device) and then continues to `next`. The `{{ .ConfirmationURL }}` link only signed in the browser that started the sign-up.
+
+| Template | Link (`href`, and the visible fallback link if the template shows one) |
+| --- | --- |
+| Confirm signup | `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next={{ .RedirectTo }}` |
+| Reset password | `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery` |
+| Magic link | Not sent by the site today (it never calls `signInWithOtp`). If it ever is: `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&next={{ .RedirectTo }}` |
+
+- **Order:** deploy the code first, then change the templates right away. Links sent before the change (`?code=` links) keep working as before. A link sent again with «Link nochmals senden» signs in only with the new Confirm-signup template (before the change it only confirms the address).
+- **How `{{ .RedirectTo }}` arrives:** Supabase renders templates with Go's `html/template`. Inside the `href` it percent-encodes the whole URL once (lowercase hex), e.g. `https://buyauto.ch/inserat-erstellen` becomes `https%3a%2f%2fbuyauto.ch%2finserat-erstellen`, and `/auth/confirm` reads it back once. In the visible link text it is printed as is; `/auth/confirm` accepts that form too.
+- **What `{{ .RedirectTo }}` is:** the redirect the app asked for. The app always asks for a URL on the Site URL's host (`https://buyauto.ch`, see `src/lib/buyauto/authRedirect.ts`), which Supabase accepts without an allow-list entry, with at most one query parameter. Without a valid redirect Supabase uses the request's Referer or the Site URL; `/auth/confirm` then continues to the listing wizard if that browser holds a guest draft, otherwise to the dashboard.
+- **Used or expired links** lead to the login form with a short note; after login the person continues to `next`.
+- **Lifetime:** all of these links, and the login links in our notification emails, stay valid for the "Email OTP Expiration" set under Authentication → Sign In / Providers → Email. Keep it at 3600 s (1 hour, Supabase's default): it also covers the 6-digit code that comes with each email, and the dashboard warns above an hour. Supabase keeps one pending link per account and kind: a newer login link, magic link or password reset replaces the previous one, and using any link voids the others.
+- **Click tracking:** with click tracking on for the sending domain, Resend rewrites every link, token included, through its own redirect. Keep click tracking off for the domain that sends auth and notification emails.
+- **Notification emails** (new message, welcome, draft reminder) don't use these templates: the edge functions create the same kind of link with `auth.admin.generateLink`, which sends no email (`supabase/functions/_shared/loginLink.ts`).
 
 ## Phase 4: Verification
 

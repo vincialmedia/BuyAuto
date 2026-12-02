@@ -428,6 +428,17 @@ function normalizeDealFieldsForUpdate(payload: ListingUpdatePayload): ListingUpd
   return payload;
 }
 
+/**
+ * The listing columns createOrUpdateListing writes for a payload: an update
+ * (with an id) or an insert, with the deal and price columns as the save
+ * normalizes them (a takeover offer mirrored into the price columns, what the
+ * deal type doesn't use cleared). The wizard compares a saved row with it
+ * (rowAlignmentAfterSave).
+ */
+export function effectiveListingPayload(payload: ListingUpdatePayload): ListingUpdatePayload {
+  return payload.id ? normalizeDealFieldsForUpdate(payload) : normalizeDealFieldsForInsert(payload);
+}
+
 export const createOrUpdateListing = async (
   data: ListingUpdatePayload,
   user: User
@@ -440,7 +451,7 @@ export const createOrUpdateListing = async (
 
   if (!listingId) {
     const listingDataForInsert = {
-      ...stripPremiumFields(normalizeDealFieldsForInsert(data)),
+      ...stripPremiumFields(effectiveListingPayload(data)),
       user_id: user.id,
       created_by: user.id,
       status: "draft",
@@ -468,7 +479,7 @@ export const createOrUpdateListing = async (
     return newListing;
   }
 
-  const { id, ...updateData } = normalizeDealFieldsForUpdate(data);
+  const { id, ...updateData } = effectiveListingPayload(data);
 
   const cleanUpdateData = stripPremiumFields(updateData);
   if ("user_id" in cleanUpdateData) {

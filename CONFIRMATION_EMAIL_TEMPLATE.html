@@ -29,12 +29,12 @@
       <p>Willkommen bei <strong>BuyAuto</strong>! Um deinen Account zu aktivieren, bestätige bitte kurz deine E-Mail-Adresse.</p>
       
       <div class="button-container">
-        <a href="{{ .ConfirmationURL }}" class="button">E-Mail bestätigen</a>
+        <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next={{ .RedirectTo }}" class="button">E-Mail bestätigen</a>
       </div>
       
       <p style="font-size: 14px; color: #4b5563;">
         Oder klicke auf diesen Link:<br>
-        <a href="{{ .ConfirmationURL }}" class="link-fallback">{{ .ConfirmationURL }}</a>
+        <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next={{ .RedirectTo }}" class="link-fallback">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next={{ .RedirectTo }}</a>
       </p>
       
       <p style="margin-top: 30px; font-size: 14px; color: #6b7280;">

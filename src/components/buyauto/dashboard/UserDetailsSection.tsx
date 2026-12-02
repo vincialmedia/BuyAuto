@@ -19,6 +19,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { uploadOptimizedImage } from "@/services/storageService";
 import { toast } from "sonner";
+import { authEmailRedirectUrl } from "@/lib/buyauto/authRedirect";
 
 function safeString(input: unknown): string {
   return typeof input === "string" ? input : "";
@@ -185,7 +186,7 @@ export default function UserDetailsSection() {
     setIsUpdating(true);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(user.email, {
-        redirectTo: `${window.location.origin}/auth?reset=true`,
+        redirectTo: authEmailRedirectUrl("/auth?reset=true"),
       });
 
       if (error) throw error;

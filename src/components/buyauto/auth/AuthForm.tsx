@@ -7,29 +7,37 @@ import { queueLoginEvent, setUser, track } from "@/lib/analytics";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Terminal } from "lucide-react";
+import { Info, Terminal } from "lucide-react";
 import LoginForm from "./LoginForm";
 import RegisterForm from "./RegisterForm";
 import ResetPasswordForm from "./ResetPasswordForm";
 import UpdatePasswordForm from "./UpdatePasswordForm";
 import GoogleSignInButton from "./GoogleSignInButton";
 import { canOfferGoogleSignIn } from "@/lib/buyauto/googleSignIn";
-import authService from "@/services/authService";
+import authService, { isEmailNotConfirmed } from "@/services/authService";
+import ResendSignupLink, { rateLimitMessage } from "./ResendSignupLink";
+import { authEmailRedirectUrl } from "@/lib/buyauto/authRedirect";
 import type { LoginFormData, RegisterFormData } from "@/lib/buyauto/schemas";
 
 type AuthView = "login" | "register" | "reset-password" | "update-password";
+
+// «Link nochmals senden» goes with this message only.
+const NOT_CONFIRMED_MESSAGE = "Bitte bestätige zuerst deine E-Mail-Adresse. Den Link findest du in unserer E-Mail.";
 
 interface AuthFormProps {
   initialView?: AuthView;
   initialAccountType?: "private" | "garage";
   /** Sanitised internal path the sign-up confirmation link returns to. */
   returnPath?: string;
+  /** Short note above the form, e.g. why an email link didn't sign the person in. */
+  notice?: string;
 }
 
 export default function AuthForm({
   initialView = "login",
   initialAccountType,
   returnPath,
+  notice,
 }: AuthFormProps = {}) {
   const [currentView, setCurrentView] = useState<AuthView>(initialView);
   // Opened for a garage (?type=garage): a Google sign-up would create a private
@@ -37,11 +45,17 @@ export default function AuthForm({
   const offerGoogleOnLogin = initialAccountType !== "garage";
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An address that signed up but isn't confirmed yet: offers a new link.
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
+  // The note from the URL (an email link that expired) ends once a new email
+  // is on its way: it would ask for what was just done.
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
 
   const handleLogin = async (data: LoginFormData) => {
     try {
       setIsLoading(true);
       setError(null);
+      setUnconfirmedEmail(null);
       console.log("AuthForm: Starting login process");
       
       // Ensure data matches SignInData interface
@@ -64,14 +78,18 @@ export default function AuthForm({
     } catch (error: any) {
       console.error("Login error:", error);
       let errorMessage = "Etwas ist schiefgelaufen. Bitte versuch es nochmals.";
+      const limitMessage = rateLimitMessage(error);
       
       if (error?.message?.includes("Invalid login credentials")) {
         // An account created with Google has no password until one is set.
         errorMessage = offerGoogleOnLogin && canOfferGoogleSignIn()
           ? "E-Mail oder Passwort ist falsch. Hast du dein Konto mit Google erstellt? Dann melde dich mit Google an."
           : "E-Mail oder Passwort ist falsch.";
-      } else if (error?.message?.includes("Email not confirmed")) {
-        errorMessage = "Bitte bestätige zuerst deine E-Mail-Adresse. Den Link findest du in unserer E-Mail.";
+      } else if (isEmailNotConfirmed(error)) {
+        errorMessage = NOT_CONFIRMED_MESSAGE;
+        setUnconfirmedEmail(data.email);
+      } else if (limitMessage) {
+        errorMessage = limitMessage;
       } else if (error?.message) {
         errorMessage = error.message;
       }
@@ -87,6 +105,7 @@ export default function AuthForm({
     try {
       setIsLoading(true);
       setError(null);
+      setUnconfirmedEmail(null);
       console.log("AuthForm: Starting registration process");
       
       // Ensure data matches SignUpData interface
@@ -100,16 +119,11 @@ export default function AuthForm({
         garageName: data.garageName,
         city: data.city,
         contactEmail: data.contactEmail,
-        // Paths behind the auth middleware (/dashboard, /admin) would bounce the
-        // link's ?code= into a nested redirect and lose the session: those go
-        // through /auth, which exchanges the code and then forwards.
-        ...(returnPath
-          ? {
-              emailRedirectTo: /^\/(dashboard|admin)(\/|\?|$)/.test(returnPath)
-                ? `${window.location.origin}/auth?redirect=${encodeURIComponent(returnPath)}`
-                : `${window.location.origin}${returnPath}`,
-            }
-          : {}),
+        // On the Supabase Site URL's host, so Supabase accepts it. Paths behind
+        // the auth middleware (/dashboard, /admin) would bounce the link's
+        // ?code= into a nested redirect and lose the session: the helper sends
+        // those through /auth, which exchanges the code and then forwards.
+        ...(returnPath ? { emailRedirectTo: authEmailRedirectUrl(returnPath) } : {}),
       };
       
       await authService.signUp(signUpData);
@@ -125,6 +139,7 @@ export default function AuthForm({
       console.log("AuthForm: Registration successful");
       
       toast.success("Konto erstellt! Bestätige jetzt deine E-Mail-Adresse: Den Link haben wir dir geschickt.");
+      setNoticeDismissed(true);
       setCurrentView("login");
       
     } catch (error: any) {
@@ -145,10 +160,8 @@ export default function AuthForm({
         return;
       }
 
-      let errorMessage = "Etwas ist schiefgelaufen. Bitte versuch es nochmals.";
-      if (error?.message) {
-        errorMessage = error.message;
-      }
+      const errorMessage =
+        rateLimitMessage(error) ?? (error?.message || "Etwas ist schiefgelaufen. Bitte versuch es nochmals.");
 
       toast.error(errorMessage);
       setError(errorMessage);
@@ -181,13 +194,20 @@ export default function AuthForm({
       console.log("AuthForm: Password reset email sent");
       
       toast.success("Falls es zu dieser Adresse ein Konto gibt, haben wir dir einen Link zum Zurücksetzen geschickt.");
+      // A new action: the login view starts without the earlier notes.
+      setError(null);
+      setUnconfirmedEmail(null);
+      setNoticeDismissed(true);
       setCurrentView("login");
       
     } catch (error: any) {
       console.error("Reset password error:", error);
-      const errorMessage = "Etwas ist schiefgelaufen. Bitte versuch es nochmals.";
+      // Supabase allows one reset email a minute, and a login link in one of
+      // our emails counts as one.
+      const errorMessage = rateLimitMessage(error) ?? "Etwas ist schiefgelaufen. Bitte versuch es nochmals.";
+      // A toast only: the reset view shows no alert, and the login view keeps
+      // what it showed before («Zurück zur Anmeldung»).
       toast.error(errorMessage);
-      setError(errorMessage);
     } finally {
       setIsLoading(false);
     }
@@ -274,6 +294,12 @@ export default function AuthForm({
   return (
     <Card className="w-full max-w-md mx-auto shadow-xl shadow-neutral-900/5 border-neutral-200/60">
       <CardContent className="p-6 sm:p-8">
+        {notice && !noticeDismissed && !error && (
+          <Alert className="mb-4">
+            <Info className="h-4 w-4" />
+            <AlertDescription>{notice}</AlertDescription>
+          </Alert>
+        )}
         {error && (
           <Alert variant="destructive" className="mb-4">
             <Terminal className="h-4 w-4" />
@@ -281,11 +307,19 @@ export default function AuthForm({
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
+        {error === NOT_CONFIRMED_MESSAGE && unconfirmedEmail && (
+          <ResendSignupLink
+            email={unconfirmedEmail}
+            emailRedirectTo={returnPath ? authEmailRedirectUrl(returnPath) : undefined}
+            className="mb-4"
+          />
+        )}
         <Tabs
           value={currentView}
           onValueChange={(value) => {
             setCurrentView(value as AuthView);
             setError(null);
+            setUnconfirmedEmail(null);
           }}
           className="w-full"
         >

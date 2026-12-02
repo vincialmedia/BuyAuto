@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 import { useWizard } from "./ListingWizard";
+import { rowAlignmentAfterSave } from "./listingRowPatch";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -11,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { pricingPlans, PREMIUM_BOOST_PRICE, calculateTotal, planIncludesPremium, type Plan } from "@/lib/buyauto/stripe_config";
 import { Check, Sparkles } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { createOrUpdateListing } from "@/services/createListingService";
+import { createOrUpdateListing, effectiveListingPayload } from "@/services/createListingService";
 import { privatePlanMarketingFeatures } from "@/components/buyauto/pricing/pricingData";
 import { PrivatePlanExclusions } from "@/components/buyauto/pricing/PrivatePlanExclusions";
 import type { PricePlanId } from "@/lib/buyauto/types";
@@ -149,15 +150,16 @@ export default function Step3_PlanSelection() {
       // lives in wizard/draft state until Step 5 sends it to /api/billing/prepare
       // — persisting it here is what let sellers grant themselves premium for
       // free, since RLS lets an owner write any column on their own listing.
-      await createOrUpdateListing(
-        {
-          id: (data as any).id,
-          price_plan: mappedPlan,
-        },
-        user
-      );
+      const planPayload = {
+        id: (data as any).id,
+        price_plan: mappedPlan,
+      };
+      const saved = await createOrUpdateListing(planPayload, user);
 
       updateData({
+        // The row as saved now: a draft restored later keeps newer work only
+        // while the row is still this version.
+        ...(saved ? rowAlignmentAfterSave({ known: data, saved, payload: effectiveListingPayload(planPayload) }) : {}),
         price_plan: selectedPlan,
         plan_choice_v2: true,
         premium: effectivePremium,
@@ -445,9 +447,12 @@ export default function Step3_PlanSelection() {
           Zurück
         </Button>
 
+        {/* Signed in without a listing row yet (e.g. a guest draft restored after
+            sign-in): handlePlanSelection's deferred branch keeps the choice
+            and Step 5 creates the row, so the button stays enabled. */}
         <Button
           onClick={handlePlanSelection}
-          disabled={isLoading || (Boolean(user) && !(data as any).id)}
+          disabled={isLoading}
           className="bg-red-500 hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-2xl"
         >
           {isLoading ? (
@@ -455,8 +460,6 @@ export default function Step3_PlanSelection() {
               <div className="inline-block animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
               Wird geladen...
             </>
-          ) : user && !(data as any).id ? (
-            "Listing-ID fehlt – bitte zurück"
           ) : (
             "Weiter zu den Bildern"
           )}

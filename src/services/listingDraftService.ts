@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import type { User } from "@supabase/supabase-js";
 import type { ListingData } from "@/lib/buyauto/types";
+import { rememberDraftVersion } from "./listingDraftVersions";
 
 export type ListingDraftRow = Tables<"listing_drafts">;
 
@@ -14,6 +15,9 @@ export interface ListingDraft {
   /** Set once the draft has gone 30 days without an edit; deleted 5 days later. */
   archived_at: string | null;
 }
+
+// Every draft this page writes is a version it knows (see listingDraftVersions).
+export { isKnownDraftVersion, rememberDraftVersion } from "./listingDraftVersions";
 
 const coerceDraft = (row: ListingDraftRow): ListingDraft => {
   const data = (row.data ?? {}) as Partial<ListingData>;
@@ -60,7 +64,9 @@ export async function createListingDraft(params: { user: any; data: any; id?: st
   }
 
   if (inserted.error) throw inserted.error;
-  return coerceDraft(inserted.data);
+  const draft = coerceDraft(inserted.data);
+  rememberDraftVersion(draft);
+  return draft;
 }
 
 export async function updateListingDraft(params: { user: any; draftId: string; data: any }) {
@@ -98,7 +104,9 @@ export async function updateListingDraft(params: { user: any; draftId: string; d
   }
 
   if (updated.error) throw updated.error;
-  return coerceDraft(updated.data);
+  const draft = coerceDraft(updated.data);
+  rememberDraftVersion(draft);
+  return draft;
 }
 
 export const deleteListingDraft = async (params: {

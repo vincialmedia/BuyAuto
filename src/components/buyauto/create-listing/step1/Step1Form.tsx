@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/router";
-import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 
@@ -9,7 +8,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 
 import { supabase } from "@/integrations/supabase/client";
-import { createOrUpdateListing, type ListingUpdatePayload } from "@/services/createListingService";
+import { createOrUpdateListing, effectiveListingPayload, type ListingUpdatePayload } from "@/services/createListingService";
 import { updateListingDraft } from "@/services/listingDraftService";
 import { getMyGarage } from "@/services/garageService";
 
@@ -17,62 +16,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { VehicleBasicsSection, type CanonicalOption, type VehicleStepFormValues } from "./VehicleBasicsSection";
 import type { DealType, FinancingType, ListingData } from "@/lib/buyauto/types";
-import {
-  zBody,
-  zFuel,
-  zGearbox,
-  zYear,
-  isCantonCode,
-  composeListingTitle,
-  sanitizeTitleSuffix,
-  TITLE_SUFFIX_MAX,
-  tgDecodeUrl,
-} from "@/lib/buyauto/listingContract";
-
-const vehicleStepSchema = z.object({
-  vin: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .refine((v) => v.length === 0 || /^[A-Z0-9]{17}$/.test(v), "VIN muss 17 Zeichen (A-Z, 0-9) haben"),
-
-  make_id: z.string().min(1, "Marke ist erforderlich"),
-  model_id: z.string().min(1, "Modell ist erforderlich"),
-  variant_id: z.string().optional(),
-
-  year: zYear,
-  km: z.number().int().min(0, "Kilometerstand ist erforderlich"),
-
-  fuel: zFuel,
-  gearbox: zGearbox,
-  body: zBody,
-
-  location: z.string().min(1, "Standort ist erforderlich"),
-  canton_code: z.string().refine(isCantonCode, "Bitte wähle deinen Ort aus der Liste, damit der Kanton erkannt wird."),
-
-  power_hp: z.preprocess(
-    (v) => (v === "" || v === null || v === undefined ? undefined : v),
-    z
-      .number({ required_error: "Leistung ist erforderlich", invalid_type_error: "Leistung ist erforderlich" })
-      .int()
-      .min(1, "Leistung ist erforderlich")
-      .max(2000, "Bitte eine gültige Leistung eingeben")
-  ),
-
-  drivetrain: z.string().min(1, "Antrieb ist erforderlich"),
-
-  first_registration: z
-    .string()
-    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Bitte im Format YYYY-MM")
-    .nullable()
-    .optional(),
-
-  description: z.string().max(2000, "Maximal 2000 Zeichen").optional(),
-
-  // Freitext hinter dem generierten Titel ("... | Frisch ab MFK"). Die 50er-
-  // Grenze gilt zusätzlich serverseitig (DB-CHECK listings_title_suffix_len).
-  title_suffix: z.string().max(TITLE_SUFFIX_MAX, `Maximal ${TITLE_SUFFIX_MAX} Zeichen`).optional(),
-});
+import { tgDecodeUrl } from "@/lib/buyauto/listingContract";
+import { vehicleStepDefaults, vehicleStepSchema } from "./vehicleStepSchema";
+import { vehicleStepTitleFields } from "./vehicleTitle";
+import { rowAlignmentAfterSave } from "../listingRowPatch";
 
 type VinDecodeResponse = {
   vin: string;
@@ -111,31 +58,10 @@ function isEmptyValue(v: unknown): boolean {
   return false;
 }
 
-/**
- * Join model + variant for the title without repeating shared tokens.
- * Model "AMG G 63" + variant "G 63 4MATIC" reads "AMG G 63 4MATIC",
- * not "AMG G 63 G 63 4MATIC": the longest model-suffix that equals a
- * variant-prefix is dropped from the variant.
- */
-function joinModelAndVariant(modelName: string, variantName: string): string {
-  const modelTokens = modelName.split(/\s+/).filter(Boolean);
-  const variantTokens = variantName.split(/\s+/).filter(Boolean);
-
-  let overlap = 0;
-  const max = Math.min(modelTokens.length, variantTokens.length);
-  for (let n = max; n > 0; n--) {
-    const suffix = modelTokens.slice(-n).join(" ").toLowerCase();
-    const prefix = variantTokens.slice(0, n).join(" ").toLowerCase();
-    if (suffix === prefix) {
-      overlap = n;
-      break;
-    }
-  }
-
-  const rest = variantTokens.slice(overlap).join(" ");
-  return [modelName, rest].filter(Boolean).join(" ").trim();
+/** A Typenschein-Nr. as the lookup sends it: upper case, no spaces, dots or dashes. */
+function normalizeTgNr(value: string): string {
+  return value.trim().toUpperCase().replace(/[\s.\-]/g, "");
 }
-
 
 export function Step1Form() {
   const router = useRouter();
@@ -144,7 +70,7 @@ export function Step1Form() {
   const isGarage = profile?.role === "garage";
   const isEditingExistingListing = typeof router.query.edit === "string" && router.query.edit.length > 0;
 
-  const { data, updateData, nextStep, draftId, persistDraft, registerDraftSnapshotter } = useWizard();
+  const { data, updateData, nextStep, draftId, persistDraft, registerDraftSnapshotter, registerStepBusy } = useWizard();
 
   const dealTypeFromWizard: DealType | null =
     (data as any)?.deal_type === "lease_takeover"
@@ -164,6 +90,14 @@ export function Step1Form() {
   // free ASTRA-TARGA lookup (/api/vehicles/decode-tg).
   const [tgInput, setTgInput] = useState<string>(typeof (data as any)?.tg_nr === "string" ? (data as any).tg_nr : "");
   const [tgLoading, setTgLoading] = useState(false);
+  // A Typenschein-Nr. typed but not looked up yet, or a lookup still running,
+  // is work the draft snapshot doesn't hold: the wizard must not remount it away.
+  // Both sides normalized, so a number saved in another spelling isn't work.
+  const savedTgNr = typeof (data as any)?.tg_nr === "string" ? normalizeTgNr((data as any).tg_nr) : "";
+  useEffect(() => {
+    registerStepBusy(() => tgLoading || normalizeTgNr(tgInput) !== savedTgNr);
+    return () => registerStepBusy(() => false);
+  }, [registerStepBusy, savedTgNr, tgInput, tgLoading]);
   const [tgStatus, setTgStatus] = useState<"idle" | "success" | "error">("idle");
   const [tgError, setTgError] = useState<string | null>(null);
 
@@ -178,36 +112,10 @@ export function Step1Form() {
   const [pendingModelId, setPendingModelId] = useState<string | null>(null);
   const [pendingVariantId, setPendingVariantId] = useState<string | null>(null);
 
-  const defaultYear = useMemo(() => {
-    return typeof data.year === "number" && Number.isFinite(data.year) ? data.year : new Date().getFullYear();
-  }, [data.year]);
-
   const form = useForm<VehicleStepFormValues>({
     resolver: zodResolver(vehicleStepSchema),
-    defaultValues: {
-      vin: (data as any).vin || "",
-
-      make_id: (data as any).make_id || "",
-      model_id: (data as any).model_id || "",
-      variant_id: (data as any).variant_id || "",
-
-      year: Number.isFinite(Number(data.year)) && Number(data.year) > 0 ? Number(data.year) : defaultYear,
-      km: Number.isFinite(Number(data.km)) ? Number(data.km) : (Number.isFinite(Number((data as any).mileage)) ? Number((data as any).mileage) : 0),
-
-      fuel: (data as any).fuel || "",
-      gearbox: (data as any).gearbox || "",
-      body: (data as any).body || "",
-
-      location: (data as any).location || "",
-      canton_code: (data as any).canton_code || "",
-
-      power_hp: Number.isFinite(Number((data as any).power_hp)) && Number((data as any).power_hp) > 0 ? Number((data as any).power_hp) : undefined,
-      drivetrain: typeof (data as any).drivetrain === "string" ? (data as any).drivetrain : "",
-      first_registration: typeof (data as any).first_registration === "string" ? (data as any).first_registration : null,
-
-      description: data.description || "",
-      title_suffix: typeof (data as any).title_suffix === "string" ? (data as any).title_suffix : "",
-    },
+    // Shared with the wizard's resume check (vehicleStepSchema.ts).
+    defaultValues: vehicleStepDefaults(data),
     mode: "onBlur",
   });
 
@@ -455,7 +363,7 @@ export function Step1Form() {
   };
 
   const onDecodeTg = async () => {
-    const tg = tgInput.trim().toUpperCase().replace(/[\s.\-]/g, "");
+    const tg = normalizeTgNr(tgInput);
     setTgInput(tg);
     setTgError(null);
 
@@ -571,21 +479,18 @@ export function Step1Form() {
     registerDraftSnapshotter(() => {
       const values = getValues();
 
-      const makeName = makes.find((m) => m.id === values.make_id)?.name ?? "";
-      const modelName = models.find((m) => m.id === values.model_id)?.name ?? "";
-      const variantName = values.variant_id ? (variants.find((v) => v.id === values.variant_id)?.name ?? "") : "";
-
-      // Falls back to data.title only when no make is picked — that stored
-      // title is already composed, so the suffix must not be appended twice.
-      const title = makeName
-        ? composeListingTitle(
-            [makeName, variantName ? joinModelAndVariant(modelName, variantName) : modelName]
-              .filter(Boolean)
-              .join(" ")
-              .trim(),
-            values.title_suffix
-          )
-        : (data as any)?.title;
+      // As «Weiter» saves them (decoded trim and all): a draft saved while this
+      // step is open can reopen past it and be published from there.
+      const { makeName, modelName, titleSuffix, title } = vehicleStepTitleFields({
+        values,
+        makes,
+        models,
+        variants,
+        data,
+      });
+      // A picked variant missing from the list (still loading, failed, retired)
+      // can't be named: the title from the last «Weiter» stays.
+      const variantUnnamed = Boolean(values.variant_id) && !variants.some((v) => v.id === values.variant_id);
 
       return {
         ...values,
@@ -596,9 +501,10 @@ export function Step1Form() {
         variant_text: (data as any)?.variant_text ?? null,
         catalog_confidence: (data as any)?.catalog_confidence ?? null,
         catalog_needs_review: (data as any)?.catalog_needs_review ?? null,
-        brand: makeName || (data as any)?.brand,
-        model: modelName || (data as any)?.model,
-        title,
+        brand: makeName,
+        model: modelName,
+        ...(variantUnnamed ? {} : { title }),
+        title_suffix: titleSuffix || null,
       } as any;
     });
 
@@ -696,57 +602,21 @@ export function Step1Form() {
 
     setIsSubmitting(true);
     try {
-      // Catalog lookups come up empty while the makes/models fetch is loading
-      // or after it failed — fall back to the names already in wizard state
-      // instead of committing "" and wiping brand/model from the draft.
-      const makeName = makes.find((m) => m.id === values.make_id)?.name || ((data as any)?.brand ?? "");
-      const modelName = models.find((m) => m.id === values.model_id)?.name || ((data as any)?.model ?? "");
-
-      // The model picker deliberately holds the catalog FAMILY ("5 Series") so
-      // search facets group correctly — the engine/version goes into the title.
-      // A variant picked from the catalog wins ("320d"); otherwise the decoded
-      // trim ("530i xDrive") is folded in, stripping a leading repeat of the
-      // model name ("A4 40 TDI" under model "A4" → "40 TDI").
-      const selectedVariantName = values.variant_id
-        ? (variants.find((v) => v.id === values.variant_id)?.name ?? "")
-        : "";
-      // The decoded trim belongs to the model the decode mapped to. If the user
-      // has since corrected make/model, that text describes a different car and
-      // must not end up in this title. (Drafts from before provider_model_id
-      // existed have null here and simply get the plain model title.)
-      const decodedModelId =
-        typeof (data as any)?.provider_model_id === "string" ? (data as any).provider_model_id : null;
-      const decodedTrimApplies = decodedModelId !== null && decodedModelId === values.model_id;
-      const variantTextRaw = !decodedTrimApplies
-        ? ""
-        : typeof (data as any)?.variant_text === "string"
-          ? (data as any).variant_text.trim()
-          : typeof (data as any)?.provider_trim === "string"
-            ? (data as any).provider_trim.trim()
-            : "";
-      const variantForTitle =
-        selectedVariantName ||
-        (variantTextRaw && modelName && variantTextRaw.toLowerCase() !== modelName.toLowerCase()
-          ? variantTextRaw.toLowerCase().startsWith(modelName.toLowerCase())
-            ? variantTextRaw.slice(modelName.length).trim()
-            : variantTextRaw
-          : "");
-
-      const titleSuffix = sanitizeTitleSuffix(values.title_suffix);
-      const baseTitle = [makeName, variantForTitle ? joinModelAndVariant(modelName, variantForTitle) : modelName]
-        .filter(Boolean)
-        .join(" ")
-        .trim();
-      // The data.title fallback is already composed — never append the suffix
-      // onto it a second time.
-      const generatedTitle = baseTitle
-        ? composeListingTitle(baseTitle, titleSuffix)
-        : ((data as any)?.title ?? "");
+      // Brand, model and title (catalog names with fallbacks, the decoded trim,
+      // the sanitized suffix); the draft snapshot above uses the same helper.
+      const {
+        makeName,
+        modelName,
+        titleSuffix,
+        title: generatedTitle,
+      } = vehicleStepTitleFields({ values, makes, models, variants, data });
       const isNewListing = !(data as any).id;
 
       const nextFinancingType: FinancingType | null = nextDealType === "lease_takeover" ? null : ((data as any).financing_type ?? "cash");
 
-      updateData({
+      // What «Weiter» puts into the wizard data; the draft written after a save
+      // to the row below gets the same, not the row's field names.
+      const stepPatch = {
         id: isGarageDraftFlow ? undefined : (data as any).id,
         ...values,
         vin: normalizedVin.length > 0 ? normalizedVin : null,
@@ -779,7 +649,8 @@ export function Step1Form() {
         drivetrain: values.drivetrain,
         first_registration: values.first_registration ?? null,
         description: values.description || "",
-      } as any);
+      };
+      updateData(stepPatch as any);
 
       if (!user) {
         // Guest: wizard state is updated above and mirrored to localStorage by
@@ -927,12 +798,18 @@ export function Step1Form() {
       };
 
       const result = await createOrUpdateListing(payload, user);
+      // The row as saved now: a draft restored later keeps newer work only
+      // while the row is still this version.
+      const rowVersion = result
+        ? rowAlignmentAfterSave({ known: data, saved: result, payload: effectiveListingPayload(payload) })
+        : {};
 
       updateData({
         ...payload,
         id: result.id,
         vin: normalizedVin.length > 0 ? normalizedVin : null,
         tg_nr: savedTgNr,
+        ...rowVersion,
       } as any);
 
       toast({
@@ -942,7 +819,11 @@ export function Step1Form() {
 
       if (draftId) {
         try {
-          await updateListingDraft({ user, draftId, data: { ...(data as any), ...payload, vin: normalizedVin.length > 0 ? normalizedVin : null, tg_nr: savedTgNr } });
+          await updateListingDraft({
+            user,
+            draftId,
+            data: { ...(data as any), ...stepPatch, id: result.id, ...rowVersion },
+          });
         } catch {
           setIsSubmitting(false);
           return;

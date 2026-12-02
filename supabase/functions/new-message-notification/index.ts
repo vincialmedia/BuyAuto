@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { Resend } from "npm:resend@3.2.0";
+import { buildLoginLink } from "../_shared/loginLink.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -97,7 +98,7 @@ function buildEmail(params: {
       </div>
 
       <div style="text-align: center; margin: 22px 0;">
-        <a href="${params.dashboardUrl}" class="button">Nachricht öffnen</a>
+        <a href="${escapeHtml(params.dashboardUrl)}" class="button">Nachricht öffnen</a>
       </div>
 
       <p class="muted">Hinweis: Antworten Sie direkt in BuyAuto im Nachrichtenbereich.</p>
@@ -289,7 +290,16 @@ serve(async (req) => {
   const senderName = senderProfile?.full_name?.trim() || "Ein Nutzer";
   const listingTitle = formatListingTitle(listing);
   const messagePreview = preview(msg.body || "Neue Nachricht");
-  const dashboardUrl = `${SITE_URL}/dashboard/messages/${convo.id}`;
+  // Signs the recipient in on the way, in whatever browser opens the email: a
+  // one-time login link to their own auth address, else the plain link (the
+  // email is never held up by this).
+  const dashboardUrl = await buildLoginLink({
+    admin: supabase,
+    siteUrl: SITE_URL,
+    userId: recipientUserId,
+    recipientEmail,
+    path: `/dashboard/messages/${convo.id}`,
+  });
 
   const email = buildEmail({
     recipientName,

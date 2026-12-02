@@ -15,8 +15,9 @@ import { ORGANIZATION_JSON_LD, ORGANIZATION_REF, absoluteSiteUrl } from "@/lib/b
 // among them — fire through @/hooks/use-toast and the rest through sonner),
 // but neither renders anything until a toast fires and both are client-only
 // UI. Loading them post-hydration keeps sonner + radix-toast (~12 KB gz) out
-// of the critical bundle; each library queues toasts fired before its
-// Toaster mounts, so no feedback is dropped.
+// of the critical bundle. @/hooks/use-toast keeps toasts fired before its
+// Toaster mounts; sonner's Toaster only shows toasts fired after it has
+// mounted (/auth/confirm waits for it).
 const Toaster = dynamic(
   () => import("@/components/ui/sonner").then((m) => m.Toaster),
   { ssr: false },
