@@ -55,7 +55,7 @@ Every link points to `/auth/confirm`, which signs the person in with the one-tim
 | Reset password | `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery` |
 | Magic link | Not sent by the site today (it never calls `signInWithOtp`). If it ever is: `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&next={{ .RedirectTo }}` |
 
-- **Order:** deploy the code first, then change the templates. Links sent before the change (`?code=` links) keep working as before.
+- **Order:** deploy the code first, then change the templates right away. Links sent before the change (`?code=` links) keep working as before. A link sent again with «Link nochmals senden» signs in only with the new Confirm-signup template (before the change it only confirms the address).
 - **How `{{ .RedirectTo }}` arrives:** Supabase renders templates with Go's `html/template`. Inside the `href` it percent-encodes the whole URL once (lowercase hex), e.g. `https://buyauto.ch/inserat-erstellen` becomes `https%3a%2f%2fbuyauto.ch%2finserat-erstellen`, and `/auth/confirm` reads it back once. In the visible link text it is printed as is; `/auth/confirm` accepts that form too.
 - **What `{{ .RedirectTo }}` is:** the redirect the app asked for. The app always asks for a URL on the Site URL's host (`https://buyauto.ch`, see `src/lib/buyauto/authRedirect.ts`), which Supabase accepts without an allow-list entry, with at most one query parameter. Without a valid redirect Supabase uses the request's Referer or the Site URL; `/auth/confirm` then continues to the listing wizard if that browser holds a guest draft, otherwise to the dashboard.
 - **Used or expired links** lead to the login form with a short note; after login the person continues to `next`.

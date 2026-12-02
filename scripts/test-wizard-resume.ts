@@ -16,9 +16,12 @@ import {
 import { joinModelAndVariant, vehicleStepTitleFields } from "../src/components/buyauto/create-listing/step1/vehicleTitle";
 import { cleanPurchasePriceChf } from "../src/components/buyauto/create-listing/step2/directPurchaseFinancingSchema";
 import {
+  changesSellerFields,
+  listingRowFields,
   listingRowVersion,
   restoredFromDraftAndRow,
-  sellerFieldsDiffer,
+  rowAlignment,
+  rowAlignmentAfterSave,
   toWizardPatchFromListing,
 } from "../src/components/buyauto/create-listing/listingRowPatch";
 import type { ListingData } from "../src/lib/buyauto/types";
@@ -334,7 +337,7 @@ assert.deepEqual(stale, restoreWith({ ...work, listing_row_version: "other" }, e
 const undated = restoreWith({ ...work, listing_row_version: undefined });
 assert.deepEqual([undated.km, undated.price_plan, undated.images], [47000, "standard", []]);
 const prevUndated = { ...createEmptyListingData(), ...work, listing_row_version: undefined } as ListingData;
-assert.deepEqual(undated, { ...prevUndated, ...toWizardPatchFromListing(row, prevUndated), listing_row_version: v1 });
+assert.deepEqual(undated, { ...prevUndated, ...toWizardPatchFromListing(row, prevUndated), ...rowAlignment(row) });
 // Step 1's «Weiter» on the row: row and draft both written with km 48000 and the new version.
 const rowAfterStep1 = { ...row, mileage_km: 48000 };
 const step1Draft = { ...work, km: 48000, listing_row_version: listingRowVersion(rowAfterStep1) } as Draft;
@@ -343,9 +346,28 @@ assert.equal(restoreWith(step1Draft, rowAfterStep1).km, 48000);
 const rechnerRow = { ...row, created_via: "rechner" };
 const rechner = restoreWith({ ...work, donation_enabled: true, listing_row_version: listingRowVersion(rechnerRow) }, rechnerRow);
 assert.deepEqual([rechner.created_via, rechner.donation_enabled, rechner.donation_choice_v2], ["rechner", false, true]);
-// sellerFieldsDiffer: only seller fields count, empty and missing alike.
-assert.equal(sellerFieldsDiffer({ km: 48000, description: "" }, { km: 48000 }), false);
-assert.equal(sellerFieldsDiffer({ km: 48000 }, { km: 47000 }), true);
-assert.equal(sellerFieldsDiffer({ furthest_step: 2 }, { furthest_step: 5 }), false);
+// The restore records the row's fields with its version.
+assert.deepEqual(current.listing_row_fields, listingRowFields(row));
+assert.deepEqual(rowAlignment(row), { listing_row_version: v1, listing_row_fields: listingRowFields(row) });
+
+// A save that writes some columns gets the whole row back. It takes the new
+// version only when the others are as this tab knew them.
+const known = rowAlignment(row) as Draft;
+const afterPlan = { ...row, price_plan: "extended" };
+assert.deepEqual(rowAlignmentAfterSave({ known, saved: afterPlan, payload: { id: "row-1", price_plan: "extended" } }), rowAlignment(afterPlan));
+// Another device changed km meanwhile: keep the old version, so a restore lets the row win.
+const otherDevice = { ...afterPlan, mileage_km: 48000 };
+assert.deepEqual(rowAlignmentAfterSave({ known, saved: otherDevice, payload: { id: "row-1", price_plan: "extended" } }), known);
+// ...unless this save wrote km itself (Step 1 writes mileage_km).
+assert.deepEqual(rowAlignmentAfterSave({ known, saved: otherDevice, payload: { id: "row-1", price_plan: "extended", mileage_km: 48000 } }), rowAlignment(otherDevice));
+// No earlier alignment (the row was just created): take it.
+assert.deepEqual(rowAlignmentAfterSave({ known: {}, saved: otherDevice, payload: { id: "row-1" } }), rowAlignment(otherDevice));
+
+// changesSellerFields: only keys the incoming data carries, empty and missing alike.
+assert.equal(changesSellerFields({ km: 48000, description: "" }, { km: 48000, description: null } as never), false);
+assert.equal(changesSellerFields({ km: 48000 }, { km: 47000 }), true);
+assert.equal(changesSellerFields({ km: 48000, price_per_month_chf: 0 }, { km: 48000 }), false); // missing from the draft: no change
+assert.equal(changesSellerFields({ title: "Audi A4" }, { title: "Audi A4 40 TDI" }, DERIVED_STEP_KEYS), false);
+assert.equal(changesSellerFields({ furthest_step: 2 } as never, { furthest_step: 5 } as never), false);
 
 console.log("test-wizard-resume: all checks passed");

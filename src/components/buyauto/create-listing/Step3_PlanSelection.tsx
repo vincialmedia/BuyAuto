@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 import { useWizard } from "./ListingWizard";
-import { listingRowVersion } from "./listingRowPatch";
+import { rowAlignmentAfterSave } from "./listingRowPatch";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -150,18 +150,16 @@ export default function Step3_PlanSelection() {
       // lives in wizard/draft state until Step 5 sends it to /api/billing/prepare
       // — persisting it here is what let sellers grant themselves premium for
       // free, since RLS lets an owner write any column on their own listing.
-      const saved = await createOrUpdateListing(
-        {
-          id: (data as any).id,
-          price_plan: mappedPlan,
-        },
-        user
-      );
+      const planPayload = {
+        id: (data as any).id,
+        price_plan: mappedPlan,
+      };
+      const saved = await createOrUpdateListing(planPayload, user);
 
       updateData({
         // The row as saved now: a draft restored later keeps newer work only
         // while the row is still this version.
-        ...(saved ? { listing_row_version: listingRowVersion(saved) } : {}),
+        ...(saved ? rowAlignmentAfterSave({ known: data, saved, payload: planPayload }) : {}),
         price_plan: selectedPlan,
         plan_choice_v2: true,
         premium: effectivePremium,

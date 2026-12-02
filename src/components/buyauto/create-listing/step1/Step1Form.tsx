@@ -19,7 +19,7 @@ import type { DealType, FinancingType, ListingData } from "@/lib/buyauto/types";
 import { tgDecodeUrl } from "@/lib/buyauto/listingContract";
 import { vehicleStepDefaults, vehicleStepSchema } from "./vehicleStepSchema";
 import { vehicleStepTitleFields } from "./vehicleTitle";
-import { listingRowVersion } from "../listingRowPatch";
+import { rowAlignmentAfterSave } from "../listingRowPatch";
 
 type VinDecodeResponse = {
   vin: string;
@@ -65,7 +65,7 @@ export function Step1Form() {
   const isGarage = profile?.role === "garage";
   const isEditingExistingListing = typeof router.query.edit === "string" && router.query.edit.length > 0;
 
-  const { data, updateData, nextStep, draftId, persistDraft, registerDraftSnapshotter } = useWizard();
+  const { data, updateData, nextStep, draftId, persistDraft, registerDraftSnapshotter, registerStepBusy } = useWizard();
 
   const dealTypeFromWizard: DealType | null =
     (data as any)?.deal_type === "lease_takeover"
@@ -85,6 +85,13 @@ export function Step1Form() {
   // free ASTRA-TARGA lookup (/api/vehicles/decode-tg).
   const [tgInput, setTgInput] = useState<string>(typeof (data as any)?.tg_nr === "string" ? (data as any).tg_nr : "");
   const [tgLoading, setTgLoading] = useState(false);
+  // A Typenschein-Nr. typed but not looked up yet, or a lookup still running,
+  // is work the draft snapshot doesn't hold: the wizard must not remount it away.
+  const savedTgNr = typeof (data as any)?.tg_nr === "string" ? (data as any).tg_nr : "";
+  useEffect(() => {
+    registerStepBusy(() => tgLoading || tgInput.trim().toUpperCase().replace(/[\s.\-]/g, "") !== savedTgNr);
+    return () => registerStepBusy(() => false);
+  }, [registerStepBusy, savedTgNr, tgInput, tgLoading]);
   const [tgStatus, setTgStatus] = useState<"idle" | "success" | "error">("idle");
   const [tgError, setTgError] = useState<string | null>(null);
 
@@ -787,7 +794,7 @@ export function Step1Form() {
       const result = await createOrUpdateListing(payload, user);
       // The row as saved now: a draft restored later keeps newer work only
       // while the row is still this version.
-      const rowVersion = result ? { listing_row_version: listingRowVersion(result) } : {};
+      const rowVersion = result ? rowAlignmentAfterSave({ known: data, saved: result, payload }) : {};
 
       updateData({
         ...payload,

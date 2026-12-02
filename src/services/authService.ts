@@ -169,6 +169,12 @@ const authService = {
    * but hasn't confirmed yet (the link expired or got lost). The new link
    * replaces the old one. Supabase sends one per address and minute at most;
    * check isResendTooSoon() on the error.
+   *
+   * auth-js sends no PKCE challenge with a resend, so the new link signs in
+   * only through the /auth/confirm (token_hash) Confirm-signup template.
+   * Under the old {{ .ConfirmationURL }} template it confirms the address,
+   * but this PKCE client can't sign in with the tokens it returns (the
+   * listing wizard's tab still signs in through its retries).
    */
   async resendSignupLink({ email, emailRedirectTo }: { email: string; emailRedirectTo?: string }) {
     const { error } = await supabase.auth.resend({

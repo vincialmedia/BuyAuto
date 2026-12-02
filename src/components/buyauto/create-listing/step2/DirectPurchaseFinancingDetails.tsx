@@ -22,7 +22,7 @@ import { contractEndDateForListingWrite, normalizeContractEndDate } from "@/lib/
 import type { LeasingOffer } from "@/lib/buyauto/types";
 
 import { LeaseTakeoverOfferSection, type LeaseTakeoverOfferFormValues } from "./LeaseTakeoverOfferSection";
-import { listingRowVersion } from "../listingRowPatch";
+import { rowAlignmentAfterSave } from "../listingRowPatch";
 import { GarageLeasingOfferSection, type GarageLeasingOfferFormValues } from "./GarageLeasingOfferSection";
 import {
   toNumberOrUndefined,
@@ -516,7 +516,7 @@ export function DirectPurchaseFinancingDetails() {
         id: nextListingId,
         // The row as saved now: a draft restored later keeps newer work only
         // while the row is still this version.
-        ...(saved ? { listing_row_version: listingRowVersion(saved) } : {}),
+        ...(saved ? rowAlignmentAfterSave({ known: data, saved, payload }) : {}),
       };
 
       updateData(financingPatchWithId);

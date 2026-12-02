@@ -163,11 +163,21 @@ function canonical(value: unknown): unknown {
   return value;
 }
 
-/** True when two versions of the wizard data differ in a seller field. */
-export function sellerFieldsDiffer(a: Partial<ListingData>, b: Partial<ListingData>): boolean {
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  return SELLER_FIELDS.some((key) => JSON.stringify(canonical(left[key])) !== JSON.stringify(canonical(right[key])));
+/**
+ * True when `incoming` changes a seller field of `base`. Only keys `incoming`
+ * carries count (a key a draft's JSON lacks changes nothing), minus `ignore`.
+ */
+export function changesSellerFields(
+  base: Partial<ListingData>,
+  incoming: Partial<ListingData>,
+  ignore: readonly string[] = []
+): boolean {
+  const left = base as Record<string, unknown>;
+  const right = incoming as Record<string, unknown>;
+  return SELLER_FIELDS.some(
+    (key) =>
+      key in right && !ignore.includes(key) && JSON.stringify(canonical(left[key])) !== JSON.stringify(canonical(right[key]))
+  );
 }
 
 /** cyrb53: a short, stable hash of a string (not for security). */
@@ -195,6 +205,47 @@ export function listingRowVersion(listing: unknown): string {
   return hash53(JSON.stringify(SELLER_FIELDS.map((key) => [key, canonical(fields[key])])));
 }
 
+/** Per seller field, a fingerprint of its value in the row. */
+export function listingRowFields(listing: unknown): Record<string, string> {
+  const fields = toWizardPatchFromListing(listing, createEmptyListingData()) as Record<string, unknown>;
+  return Object.fromEntries(SELLER_FIELDS.map((key) => [key, hash53(JSON.stringify(canonical(fields[key])))]));
+}
+
+type RowAlignment = Pick<ListingData, "listing_row_version" | "listing_row_fields">;
+
+/** What the wizard data records about a row it now matches (a restore, or a save of all its fields). */
+export function rowAlignment(listing: unknown): RowAlignment {
+  return { listing_row_version: listingRowVersion(listing), listing_row_fields: listingRowFields(listing) };
+}
+
+// The listing column a step's payload writes, as the wizard field it fills.
+const PAYLOAD_FIELD: Record<string, string> = { mileage_km: "km" };
+
+/**
+ * After a save to the row: the version this tab may now claim. A save writes
+ * only some columns and gets the whole row back, which can hold another tab's
+ * or device's newer values in the others. Only when every field it didn't
+ * write is still as this tab last knew it does the tab take the new version;
+ * otherwise it keeps the old one, so a later restore lets the row win.
+ */
+export function rowAlignmentAfterSave(params: {
+  known: Partial<ListingData>;
+  saved: unknown;
+  payload: Record<string, unknown>;
+}): RowAlignment {
+  const next = rowAlignment(params.saved);
+  const knownFields = params.known.listing_row_fields;
+  if (!knownFields || typeof knownFields !== "object") return next;
+  const written = new Set(Object.keys(params.payload).map((key) => PAYLOAD_FIELD[key] ?? key));
+  if (written.has("price_plan")) written.add("plan_choice_v2");
+  const othersAsKnown = SELLER_FIELDS.every(
+    (key) => written.has(key) || next.listing_row_fields?.[key] === knownFields[key]
+  );
+  return othersAsKnown
+    ? next
+    : { listing_row_version: params.known.listing_row_version, listing_row_fields: knownFields };
+}
+
 /**
  * A draft restored together with its listing row. The row holds what the last
  * «Weiter» saved. The draft knows the row version it was last saved against
@@ -209,12 +260,12 @@ export function restoredFromDraftAndRow(params: {
   prev: ListingData;
 }): Partial<ListingData> {
   const { draft, listing, prev } = params;
-  const version = listingRowVersion(listing);
+  const aligned = rowAlignment(listing);
   const fromRow = toWizardPatchFromListing(listing, prev);
   const record = draft as Record<string, unknown>;
-  if (record.listing_row_version !== version) return { ...fromRow, listing_row_version: version };
+  if (record.listing_row_version !== aligned.listing_row_version) return { ...fromRow, ...aligned };
   const fromDraft = Object.fromEntries(
     SELLER_FIELDS.filter((key) => key in record || PRESET_KEYS.has(key)).map((key) => [key, record[key]])
   );
-  return { ...fromRow, ...fromDraft, listing_row_version: version };
+  return { ...fromRow, ...fromDraft, ...aligned };
 }

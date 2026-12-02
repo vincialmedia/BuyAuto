@@ -188,6 +188,8 @@ export interface ListingData {
    * Never persisted to the listing row.
    */
   listing_row_version?: string;
+  /** Wizard-only: per seller field, a fingerprint of the row's value at that version. */
+  listing_row_fields?: Record<string, string>;
 
   donation_enabled?: boolean;
   donation_amount_chf?: number;

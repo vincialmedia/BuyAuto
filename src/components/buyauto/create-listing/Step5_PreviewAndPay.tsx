@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useWizard } from "./ListingWizard";
-import { listingRowVersion } from "./listingRowPatch";
+import { rowAlignmentAfterSave } from "./listingRowPatch";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Check, Star } from "lucide-react";
@@ -841,7 +841,7 @@ export default function Step5_PreviewAndPay() {
           // still this version.
           updateData({
             ...(saved.id !== data.id ? { id: saved.id } : {}),
-            listing_row_version: listingRowVersion(saved),
+            ...rowAlignmentAfterSave({ known: data, saved, payload: payload as Record<string, unknown> }),
           } as any);
           // Link the draft to the listing it just spawned, so the delete
           // trigger and the reminder's skip guard can both find it even if the

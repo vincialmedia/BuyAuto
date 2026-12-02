@@ -10,7 +10,7 @@ import ProgressBar from "./ProgressBar";
 import Step1_VehicleData from "./Step1_VehicleData";
 import Step2_LeasingDetails from "./Step2_LeasingDetails";
 import type { ListingData } from "@/lib/buyauto/types";
-import { listingRowVersion, restoredFromDraftAndRow, sellerFieldsDiffer, toWizardPatchFromListing } from "./listingRowPatch";
+import { changesSellerFields, restoredFromDraftAndRow, rowAlignment, toWizardPatchFromListing } from "./listingRowPatch";
 import { useAuth } from "@/contexts/AuthContext";
 import { checkOwnedListingExists, getListingByIdForOwner, type ListingUpdatePayload } from "@/services/createListingService";
 import { createListingDraft, getListingDraftById, getMyListingDrafts, updateListingDraft } from "@/services/listingDraftService";
@@ -79,6 +79,8 @@ interface WizardContextType {
    */
   persistDraft: (data: Partial<ListingData>) => Promise<string>;
   registerDraftSnapshotter: (snapshotter: () => Partial<ListingData> | Promise<Partial<ListingData>>) => void;
+  /** The open step reports unsaved work its draft snapshot doesn't hold. */
+  registerStepBusy: (busy: () => boolean) => void;
   /** The furthest step the progress bar may jump to: reached before, every step before it complete. */
   furthestStep: number;
   /** Progress bar jump: back to any earlier step, forward up to furthestStep. */
@@ -292,6 +294,8 @@ export default function ListingWizard() {
   const [data, setData] = useState<ListingData>(() => createEmptyListingData());
   const dataRef = useRef(data);
   dataRef.current = data;
+  // The data the open step was mounted with (Steps 1-3 read it only then).
+  const mountedDataRef = useRef<Partial<ListingData>>(data);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [isLoadingFromQuery, setIsLoadingFromQuery] = useState(true);
   const [autosaveState, setAutosaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -329,6 +333,12 @@ export default function ListingWizard() {
   // Remounts the open step, so a form that reads the data only on mount shows
   // data a later run restored.
   const [stepsKey, setStepsKey] = useState(0);
+  // The open step's own unsaved work its draft snapshot doesn't hold (Step 1's
+  // Typenschein field before its lookup, a lookup still running).
+  const stepBusyRef = useRef<() => boolean>(() => false);
+  const registerStepBusy = useCallback((busy: () => boolean) => {
+    stepBusyRef.current = busy;
+  }, []);
   // The step a restore jumped to: that jump reports no listing_step.
   const restoreJumpStepRef = useRef<number | null>(null);
   const currentStepRef = useRef(currentStep);
@@ -553,6 +563,7 @@ export default function ListingWizard() {
       setDraftId: setDraftIdFromStep,
       persistDraft,
       registerDraftSnapshotter,
+      registerStepBusy,
       furthestStep,
       jumpToStep,
     }),
@@ -569,6 +580,7 @@ export default function ListingWizard() {
       setDraftIdFromStep,
       persistDraft,
       registerDraftSnapshotter,
+      registerStepBusy,
       furthestStep,
       jumpToStep,
     ]
@@ -599,6 +611,12 @@ export default function ListingWizard() {
     if (currentStep > 4) setLostGuestPhotos(false);
   }, [currentStep]);
 
+  // The data a step reads when it mounts: on a step change, a remount, and
+  // when loading ends and the first step appears.
+  useEffect(() => {
+    mountedDataRef.current = dataRef.current;
+  }, [currentStep, stepsKey, isLoadingFromQuery]);
+
   // Read through a ref so the loader below doesn't re-run on every router change.
   const persistDraftRef = useRef(persistDraft);
   persistDraftRef.current = persistDraft;
@@ -616,8 +634,6 @@ export default function ListingWizard() {
       // A run after the first (sign-in, ?draft= added, tab focus): the steps
       // are already on screen.
       const laterRun = resumeAppliedRef.current;
-      // The data before this run restored anything.
-      const before = dataRef.current;
       try {
         const draftQuery = router.query.draft;
         const editQuery = router.query.edit;
@@ -670,7 +686,7 @@ export default function ListingWizard() {
         // The seller moved through the steps, or changed something in the open
         // one since they first touched it.
         const workInProgress = (): boolean => {
-          if (sellerMovedRef.current) return true;
+          if (sellerMovedRef.current || stepBusyRef.current()) return true;
           const baseline = stepBaselineRef.current;
           if (baseline === null) return false;
           if (baseline === "unknown") return true;
@@ -704,7 +720,10 @@ export default function ListingWizard() {
         // form must survive a tab switch.
         const showRestored = (restored: Partial<ListingData>) => {
           if (!laterRun || currentStepRef.current > 3 || workInProgress()) return;
-          if (!sellerFieldsDiffer(before, restored)) return;
+          // Only what the open form doesn't show yet: compared with the data it
+          // was mounted with, on the keys the restore carries (a draft that just
+          // repeats this tab's autosave changes nothing).
+          if (!changesSellerFields(mountedDataRef.current, restored, DERIVED_STEP_KEYS)) return;
           stepBaselineRef.current = null;
           setStepsKey((key) => key + 1);
         };
@@ -814,7 +833,7 @@ export default function ListingWizard() {
             setData((prev) => ({
               ...prev,
               ...toWizardPatchFromListing(listing, prev),
-              listing_row_version: listingRowVersion(listing),
+              ...rowAlignment(listing),
             }));
           }
           setIsLoadingFromQuery(false);
@@ -885,16 +904,23 @@ export default function ListingWizard() {
               const resumable = drafts.find((d) =>
                 hasAnyUserInput({ ...createEmptyListingData(), ...(d.data as any) } as ListingData)
               );
-              if (resumable) {
+              const found = resumable
+                ? await (async () => {
+                    const { data: hydrated, pairs, lostPhotos } = await rehydrateGuestImagesInData(
+                      resumable.data,
+                      guestImageFilesRef.current
+                    );
+                    // With the linked row read back now, as the ?draft= run that
+                    // follows does, so the step is chosen from the data it shows.
+                    return { restored: await withLinkedListing(hydrated), pairs, lostPhotos };
+                  })()
+                : null;
+              // The seller may have started while the lookups ran: then their new
+              // work gets its own draft and the found one stays in the list.
+              if (resumable && found && !(laterRun && workInProgress())) {
+                const { restored, pairs, lostPhotos } = found;
                 setDraftIdSynced(resumable.id);
-                const { data: hydrated, pairs, lostPhotos } = await rehydrateGuestImagesInData(
-                  resumable.data,
-                  guestImageFilesRef.current
-                );
                 setGuestImageFiles(pairs);
-                // With the linked row read back now, as the ?draft= run that
-                // follows does, so the step is chosen from the data it shows.
-                const restored = await withLinkedListing(hydrated);
                 const furthest = resumeAt(restored, lostPhotos);
                 setData((prev) => ({
                   ...prev,

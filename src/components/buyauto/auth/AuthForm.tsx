@@ -21,6 +21,9 @@ import type { LoginFormData, RegisterFormData } from "@/lib/buyauto/schemas";
 
 type AuthView = "login" | "register" | "reset-password" | "update-password";
 
+// «Link nochmals senden» goes with this message only.
+const NOT_CONFIRMED_MESSAGE = "Bitte bestätige zuerst deine E-Mail-Adresse. Den Link findest du in unserer E-Mail.";
+
 interface AuthFormProps {
   initialView?: AuthView;
   initialAccountType?: "private" | "garage";
@@ -79,7 +82,7 @@ export default function AuthForm({
           ? "E-Mail oder Passwort ist falsch. Hast du dein Konto mit Google erstellt? Dann melde dich mit Google an."
           : "E-Mail oder Passwort ist falsch.";
       } else if (isEmailNotConfirmed(error)) {
-        errorMessage = "Bitte bestätige zuerst deine E-Mail-Adresse. Den Link findest du in unserer E-Mail.";
+        errorMessage = NOT_CONFIRMED_MESSAGE;
         setUnconfirmedEmail(data.email);
       } else if (error?.message) {
         errorMessage = error.message;
@@ -96,6 +99,7 @@ export default function AuthForm({
     try {
       setIsLoading(true);
       setError(null);
+      setUnconfirmedEmail(null);
       console.log("AuthForm: Starting registration process");
       
       // Ensure data matches SignUpData interface
@@ -179,6 +183,7 @@ export default function AuthForm({
   const handleResetPassword = async (email: string) => {
     try {
       setIsLoading(true);
+      setUnconfirmedEmail(null);
       console.log("AuthForm: Starting password reset");
       
       await authService.resetPassword(email);
@@ -291,7 +296,7 @@ export default function AuthForm({
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
-        {error && unconfirmedEmail && (
+        {error === NOT_CONFIRMED_MESSAGE && unconfirmedEmail && (
           <ResendSignupLink
             email={unconfirmedEmail}
             emailRedirectTo={returnPath ? authEmailRedirectUrl(returnPath) : undefined}
@@ -328,8 +333,14 @@ export default function AuthForm({
             {offerGoogleOnLogin ? googleButton : null}
             <LoginForm
               onLogin={handleLogin}
-              onShowRegister={() => setCurrentView("register")}
-              onShowResetPassword={() => setCurrentView("reset-password")}
+              onShowRegister={() => {
+                setUnconfirmedEmail(null);
+                setCurrentView("register");
+              }}
+              onShowResetPassword={() => {
+                setUnconfirmedEmail(null);
+                setCurrentView("reset-password");
+              }}
               isLoading={isLoading}
             />
           </TabsContent>

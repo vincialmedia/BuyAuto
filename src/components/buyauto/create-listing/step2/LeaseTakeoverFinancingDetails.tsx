@@ -26,7 +26,7 @@ import {
   type LeaseTakeoverFinancingForm,
 } from "./leaseTakeoverFinancingTypes";
 import { LeaseTakeoverFinancingDetailsForm } from "./LeaseTakeoverFinancingDetailsForm";
-import { listingRowVersion } from "../listingRowPatch";
+import { rowAlignmentAfterSave } from "../listingRowPatch";
 
 function getErrorDetailsForToast(error: unknown): string | null {
   if (!error) return null;
@@ -298,13 +298,19 @@ export function LeaseTakeoverFinancingDetails() {
     return () => {
       const latest = latestRef.current;
       if (!latest.isDirty && !editedRef.current) return;
+      const existing = latest.data as any;
       const patch = normalizeWizardPatch({
         values: getValues(),
         contractEndDate: latest.contractEndDate,
         dateMonths: latest.dateMonths,
-        existing: latest.data as any,
+        existing,
       });
-      updateData(patch as any);
+      // Only what the sync hasn't written yet: on a remount after a restore,
+      // values it already wrote would otherwise land on the restored data.
+      const unchanged = Object.entries(patch).every(
+        ([key, value]) => JSON.stringify(value ?? null) === JSON.stringify(existing?.[key] ?? null)
+      );
+      if (!unchanged) updateData(patch as any);
     };
   }, [getValues, updateData]);
 
@@ -415,7 +421,7 @@ export function LeaseTakeoverFinancingDetails() {
         id: nextListingId,
         // The row as saved now: a draft restored later keeps newer work only
         // while the row is still this version.
-        ...(saved ? { listing_row_version: listingRowVersion(saved) } : {}),
+        ...(saved ? rowAlignmentAfterSave({ known: data, saved, payload }) : {}),
       };
 
       updateData(financingPatchWithId);

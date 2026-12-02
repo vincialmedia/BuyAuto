@@ -9,7 +9,7 @@ import { Reorder } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { uploadListingImages } from "@/services/storageService";
 import { useWizard } from "./ListingWizard";
-import { listingRowVersion } from "./listingRowPatch";
+import { rowAlignmentAfterSave } from "./listingRowPatch";
 import { useToast } from '@/hooks/use-toast';
 import { createOrUpdateListing } from '@/services/createListingService';
 import { uploadOptimizedImage } from "@/services/storageService";
@@ -191,18 +191,16 @@ export function Step4_Images() {
 
         await persistDraft(nextDraftData);
       } else {
-        const saved = await createOrUpdateListing(
-          {
-            id: data.id,
-            images: data.images,
-            cover_image_index: data.cover_image_index || 0,
-            ...(typeof data.deal_type === "string" ? { deal_type: data.deal_type } : {}),
-          },
-          user
-        );
+        const imagesPayload = {
+          id: data.id,
+          images: data.images,
+          cover_image_index: data.cover_image_index || 0,
+          ...(typeof data.deal_type === "string" ? { deal_type: data.deal_type } : {}),
+        };
+        const saved = await createOrUpdateListing(imagesPayload, user);
         // The row as saved now: a draft restored later keeps newer work only
         // while the row is still this version.
-        if (saved) updateData({ listing_row_version: listingRowVersion(saved) });
+        if (saved) updateData(rowAlignmentAfterSave({ known: data, saved, payload: imagesPayload }));
       }
 
       toast({

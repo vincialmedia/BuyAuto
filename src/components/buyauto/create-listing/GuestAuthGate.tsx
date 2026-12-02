@@ -40,6 +40,10 @@ export default function GuestAuthGate() {
   const [confirmSent, setConfirmSent] = useState(false);
   // True while the retries below run; the screen then says it goes on by itself.
   const [retrying, setRetrying] = useState(false);
+  // How the confirmation screen was reached: right after signing up, or by
+  // logging in with an address that was never confirmed (its link is likely
+  // expired by now).
+  const [confirmReason, setConfirmReason] = useState<"signup" | "login">("signup");
   // The password for the retries below; emptied once they stop.
   const pendingPasswordRef = useRef("");
 
@@ -189,6 +193,7 @@ export default function GuestAuthGate() {
           // Email confirmation required — the draft is kept safe locally, and
           // this tab signs in by itself once the address is confirmed.
           pendingPasswordRef.current = password;
+          setConfirmReason("signup");
           setRetrying(true);
           setConfirmSent(true);
         }
@@ -198,6 +203,7 @@ export default function GuestAuthGate() {
         // Signed up earlier but not confirmed yet: the confirmation screen,
         // which goes on by itself once confirmed and can send a new link.
         pendingPasswordRef.current = password;
+        setConfirmReason("login");
         setRetrying(true);
         setConfirmSent(true);
         return;
@@ -220,28 +226,44 @@ export default function GuestAuthGate() {
   };
 
   if (confirmSent) {
+    const fromLogin = confirmReason === "login";
+    // Ends the retries (the effect's cleanup) and shows the form again.
+    const backToForm = () => {
+      setConfirmSent(false);
+      setMode("login");
+    };
     return (
       <div className="mx-auto max-w-md rounded-3xl border border-neutral-200 bg-white p-6 sm:p-8 text-center shadow-sm">
-        <h3 className="text-lg font-semibold text-neutral-900">Fast geschafft – bitte E-Mail bestätigen</h3>
+        <h3 className="text-lg font-semibold text-neutral-900">
+          {fromLogin ? "Bitte bestätige deine E-Mail-Adresse" : "Fast geschafft – bitte E-Mail bestätigen"}
+        </h3>
         {retrying ? (
-          <p className="mt-2 text-sm text-neutral-600">
-            Wir haben dir eine E-Mail an <span className="font-medium">{email.trim()}</span> geschickt. Tipp auf
-            den Link – danach geht es hier automatisch weiter. Lass diese Seite offen.
-          </p>
+          fromLogin ? (
+            <p className="mt-2 text-sm text-neutral-600">
+              Deine E-Mail-Adresse <span className="font-medium">{email.trim()}</span> ist noch nicht bestätigt.
+              Ist der Link abgelaufen? Hier bekommst du einen neuen – danach geht es automatisch weiter.
+            </p>
+          ) : (
+            <p className="mt-2 text-sm text-neutral-600">
+              Wir haben dir eine E-Mail an <span className="font-medium">{email.trim()}</span> geschickt. Tipp auf
+              den Link – danach geht es hier automatisch weiter. Lass diese Seite offen.
+            </p>
+          )
         ) : (
           <>
             <p className="mt-2 text-sm text-neutral-600">
-              Wir haben dir eine E-Mail an <span className="font-medium">{email.trim()}</span> geschickt. Schon
-              bestätigt? Dann melde dich hier an.
+              {fromLogin ? (
+                <>
+                  Deine E-Mail-Adresse <span className="font-medium">{email.trim()}</span> ist noch nicht bestätigt.
+                </>
+              ) : (
+                <>
+                  Wir haben dir eine E-Mail an <span className="font-medium">{email.trim()}</span> geschickt.
+                </>
+              )}{" "}
+              Schon bestätigt? Dann melde dich hier an.
             </p>
-            <Button
-              type="button"
-              className="mt-4"
-              onClick={() => {
-                setConfirmSent(false);
-                setMode("login");
-              }}
-            >
+            <Button type="button" className="mt-4" onClick={backToForm}>
               Anmelden
             </Button>
           </>
@@ -251,6 +273,11 @@ export default function GuestAuthGate() {
           emailRedirectTo={authEmailRedirectUrl("/inserat-erstellen")}
           className="mt-4"
         />
+        {retrying && (
+          <button type="button" className="mt-4 text-sm text-neutral-500 underline" onClick={backToForm}>
+            Andere E-Mail-Adresse verwenden
+          </button>
+        )}
       </div>
     );
   }
