@@ -221,23 +221,49 @@ export function rowAlignment(listing: unknown): RowAlignment {
 // The listing column a step's payload writes, as the wizard field it fills.
 const PAYLOAD_FIELD: Record<string, string> = { mileage_km: "km" };
 
+// What the database's triggers move in a save besides the columns it writes.
+// The contract-end trigger dates the contract again when the save changes the
+// months (the row's own or a takeover offer's), and dates one that has none on
+// any save. The catalog trigger fills an empty make_id or model_id on any save
+// and never overwrites a set one; it never fills variant_id.
+const MOVED_BY_TRIGGERS: ReadonlyArray<{ field: string; whenChanged: readonly string[] }> = [
+  { field: "contract_end_date", whenChanged: ["remaining_months", "leasing_offer"] },
+  { field: "make_id", whenChanged: [] },
+  { field: "model_id", whenChanged: [] },
+];
+
 /**
  * After a save to the row: the version this tab may now claim. A save writes
  * only some columns and gets the whole row back, which can hold another tab's
  * or device's newer values in the others. Only when every field it didn't
  * write is still as this tab last knew it does the tab take the new version;
- * otherwise it keeps the old one, so a later restore lets the row win.
+ * otherwise it keeps the old one, so a later restore lets the row win. What
+ * the save wrote: its payload as the listing service sends it (a key left
+ * undefined isn't sent) and what the triggers move with it. A new row (an
+ * insert, no id) holds only this tab's work.
  */
 export function rowAlignmentAfterSave(params: {
   known: Partial<ListingData>;
   saved: unknown;
+  /** As createOrUpdateListing writes it: effectiveListingPayload(payload). */
   payload: Record<string, unknown>;
 }): RowAlignment {
   const next = rowAlignment(params.saved);
   const knownFields = params.known.listing_row_fields;
-  if (!knownFields || typeof knownFields !== "object") return next;
-  const written = new Set(Object.keys(params.payload).map((key) => PAYLOAD_FIELD[key] ?? key));
+  if (!params.payload.id || !knownFields || typeof knownFields !== "object") return next;
+  const written = new Set(
+    Object.entries(params.payload)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => PAYLOAD_FIELD[key] ?? key)
+  );
   if (written.has("price_plan")) written.add("plan_choice_v2");
+  const empty = hash53(JSON.stringify(canonical(null)));
+  // A key written with the value this tab already knew changes nothing the
+  // trigger looks at (e.g. a takeover's leasing_offer: null).
+  const changed = (key: string) => written.has(key) && next.listing_row_fields?.[key] !== knownFields[key];
+  for (const { field, whenChanged } of MOVED_BY_TRIGGERS) {
+    if (knownFields[field] === empty || whenChanged.some(changed)) written.add(field);
+  }
   const othersAsKnown = SELLER_FIELDS.every(
     (key) => written.has(key) || next.listing_row_fields?.[key] === knownFields[key]
   );

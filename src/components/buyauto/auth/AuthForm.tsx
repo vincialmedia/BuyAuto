@@ -15,7 +15,7 @@ import UpdatePasswordForm from "./UpdatePasswordForm";
 import GoogleSignInButton from "./GoogleSignInButton";
 import { canOfferGoogleSignIn } from "@/lib/buyauto/googleSignIn";
 import authService, { isEmailNotConfirmed } from "@/services/authService";
-import ResendSignupLink from "./ResendSignupLink";
+import ResendSignupLink, { rateLimitMessage } from "./ResendSignupLink";
 import { authEmailRedirectUrl } from "@/lib/buyauto/authRedirect";
 import type { LoginFormData, RegisterFormData } from "@/lib/buyauto/schemas";
 
@@ -47,6 +47,9 @@ export default function AuthForm({
   const [error, setError] = useState<string | null>(null);
   // An address that signed up but isn't confirmed yet: offers a new link.
   const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
+  // The note from the URL (an email link that expired) ends once a new email
+  // is on its way: it would ask for what was just done.
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
 
   const handleLogin = async (data: LoginFormData) => {
     try {
@@ -75,6 +78,7 @@ export default function AuthForm({
     } catch (error: any) {
       console.error("Login error:", error);
       let errorMessage = "Etwas ist schiefgelaufen. Bitte versuch es nochmals.";
+      const limitMessage = rateLimitMessage(error);
       
       if (error?.message?.includes("Invalid login credentials")) {
         // An account created with Google has no password until one is set.
@@ -84,6 +88,8 @@ export default function AuthForm({
       } else if (isEmailNotConfirmed(error)) {
         errorMessage = NOT_CONFIRMED_MESSAGE;
         setUnconfirmedEmail(data.email);
+      } else if (limitMessage) {
+        errorMessage = limitMessage;
       } else if (error?.message) {
         errorMessage = error.message;
       }
@@ -133,6 +139,7 @@ export default function AuthForm({
       console.log("AuthForm: Registration successful");
       
       toast.success("Konto erstellt! Bestätige jetzt deine E-Mail-Adresse: Den Link haben wir dir geschickt.");
+      setNoticeDismissed(true);
       setCurrentView("login");
       
     } catch (error: any) {
@@ -153,10 +160,8 @@ export default function AuthForm({
         return;
       }
 
-      let errorMessage = "Etwas ist schiefgelaufen. Bitte versuch es nochmals.";
-      if (error?.message) {
-        errorMessage = error.message;
-      }
+      const errorMessage =
+        rateLimitMessage(error) ?? (error?.message || "Etwas ist schiefgelaufen. Bitte versuch es nochmals.");
 
       toast.error(errorMessage);
       setError(errorMessage);
@@ -183,20 +188,26 @@ export default function AuthForm({
   const handleResetPassword = async (email: string) => {
     try {
       setIsLoading(true);
-      setUnconfirmedEmail(null);
       console.log("AuthForm: Starting password reset");
       
       await authService.resetPassword(email);
       console.log("AuthForm: Password reset email sent");
       
       toast.success("Falls es zu dieser Adresse ein Konto gibt, haben wir dir einen Link zum Zurücksetzen geschickt.");
+      // A new action: the login view starts without the earlier notes.
+      setError(null);
+      setUnconfirmedEmail(null);
+      setNoticeDismissed(true);
       setCurrentView("login");
       
     } catch (error: any) {
       console.error("Reset password error:", error);
-      const errorMessage = "Etwas ist schiefgelaufen. Bitte versuch es nochmals.";
+      // Supabase allows one reset email a minute, and a login link in one of
+      // our emails counts as one.
+      const errorMessage = rateLimitMessage(error) ?? "Etwas ist schiefgelaufen. Bitte versuch es nochmals.";
+      // A toast only: the reset view shows no alert, and the login view keeps
+      // what it showed before («Zurück zur Anmeldung»).
       toast.error(errorMessage);
-      setError(errorMessage);
     } finally {
       setIsLoading(false);
     }
@@ -283,7 +294,7 @@ export default function AuthForm({
   return (
     <Card className="w-full max-w-md mx-auto shadow-xl shadow-neutral-900/5 border-neutral-200/60">
       <CardContent className="p-6 sm:p-8">
-        {notice && !error && (
+        {notice && !noticeDismissed && !error && (
           <Alert className="mb-4">
             <Info className="h-4 w-4" />
             <AlertDescription>{notice}</AlertDescription>
@@ -333,14 +344,8 @@ export default function AuthForm({
             {offerGoogleOnLogin ? googleButton : null}
             <LoginForm
               onLogin={handleLogin}
-              onShowRegister={() => {
-                setUnconfirmedEmail(null);
-                setCurrentView("register");
-              }}
-              onShowResetPassword={() => {
-                setUnconfirmedEmail(null);
-                setCurrentView("reset-password");
-              }}
+              onShowRegister={() => setCurrentView("register")}
+              onShowResetPassword={() => setCurrentView("reset-password")}
               isLoading={isLoading}
             />
           </TabsContent>

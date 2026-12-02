@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { pricingPlans, PREMIUM_BOOST_PRICE, calculateTotal, planIncludesPremium, type Plan } from "@/lib/buyauto/stripe_config";
 import { Check, Sparkles } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { createOrUpdateListing } from "@/services/createListingService";
+import { createOrUpdateListing, effectiveListingPayload } from "@/services/createListingService";
 import { privatePlanMarketingFeatures } from "@/components/buyauto/pricing/pricingData";
 import { PrivatePlanExclusions } from "@/components/buyauto/pricing/PrivatePlanExclusions";
 import type { PricePlanId } from "@/lib/buyauto/types";
@@ -159,7 +159,7 @@ export default function Step3_PlanSelection() {
       updateData({
         // The row as saved now: a draft restored later keeps newer work only
         // while the row is still this version.
-        ...(saved ? rowAlignmentAfterSave({ known: data, saved, payload: planPayload }) : {}),
+        ...(saved ? rowAlignmentAfterSave({ known: data, saved, payload: effectiveListingPayload(planPayload) }) : {}),
         price_plan: selectedPlan,
         plan_choice_v2: true,
         premium: effectivePremium,

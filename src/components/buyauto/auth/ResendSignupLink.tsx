@@ -2,10 +2,24 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import authService, { isResendTooSoon } from "@/services/authService";
+import authService, { isEmailSendCapReached, isResendTooSoon } from "@/services/authService";
 
 // Supabase sends one confirmation email per address and minute at most.
 const COOLDOWN_MS = 60_000;
+// The hourly email budget refills at the end of its hour: no point in asking
+// again a minute later.
+const CAP_COOLDOWN_MS = 10 * 60_000;
+
+/** For Supabase's rate-limit answers (isResendTooSoon), here and in the auth forms. */
+export const TOO_SOON_MESSAGE = "Bitte warte eine Minute und versuch es dann nochmals.";
+/** For the used-up email budget (isEmailSendCapReached): no time we could promise. */
+export const EMAIL_CAP_MESSAGE = "Wir können gerade keine E-Mails senden. Bitte versuch es später nochmals.";
+
+/** The note for one of Supabase Auth's rate-limit answers, or null for any other error. */
+export function rateLimitMessage(error: unknown): string | null {
+  if (isEmailSendCapReached(error)) return EMAIL_CAP_MESSAGE;
+  return isResendTooSoon(error) ? TOO_SOON_MESSAGE : null;
+}
 
 type Props = {
   email: string;
@@ -19,14 +33,17 @@ type Props = {
  * whose link expired or got lost. At most once a minute.
  */
 export default function ResendSignupLink({ email, emailRedirectTo, className }: Props) {
-  const [state, setState] = useState<"idle" | "sending" | "sent" | "too-soon" | "failed">("idle");
-  const [coolingDown, setCoolingDown] = useState(false);
+  const [state, setState] = useState<"idle" | "sending" | "sent" | "limited" | "failed">("idle");
+  const [note, setNote] = useState<string | null>(null);
+  // How long the button stays off, or null while it is on.
+  const [coolDownMs, setCoolDownMs] = useState<number | null>(null);
+  const coolingDown = coolDownMs !== null;
 
   useEffect(() => {
-    if (!coolingDown) return;
-    const timer = window.setTimeout(() => setCoolingDown(false), COOLDOWN_MS);
+    if (coolDownMs === null) return;
+    const timer = window.setTimeout(() => setCoolDownMs(null), coolDownMs);
     return () => window.clearTimeout(timer);
-  }, [coolingDown]);
+  }, [coolDownMs]);
 
   const send = async () => {
     if (!email.trim() || coolingDown || state === "sending") return;
@@ -34,11 +51,13 @@ export default function ResendSignupLink({ email, emailRedirectTo, className }: 
     try {
       await authService.resendSignupLink({ email, emailRedirectTo });
       setState("sent");
-      setCoolingDown(true);
+      setCoolDownMs(COOLDOWN_MS);
     } catch (error) {
-      if (isResendTooSoon(error)) {
-        setState("too-soon");
-        setCoolingDown(true);
+      const message = rateLimitMessage(error);
+      if (message) {
+        setState("limited");
+        setNote(message);
+        setCoolDownMs(isEmailSendCapReached(error) ? CAP_COOLDOWN_MS : COOLDOWN_MS);
       } else {
         setState("failed");
       }
@@ -62,9 +81,9 @@ export default function ResendSignupLink({ email, emailRedirectTo, className }: 
           Wir haben dir einen neuen Link geschickt.
         </p>
       )}
-      {state === "too-soon" && (
+      {state === "limited" && (
         <p className="mt-2 text-sm text-neutral-600" role="status">
-          Bitte warte eine Minute und versuch es dann nochmals.
+          {note}
         </p>
       )}
       {state === "failed" && (

@@ -14,6 +14,7 @@ import { useWizard } from "../ListingWizard";
 import {
   attributionFieldsFromWizard,
   createOrUpdateListing,
+  effectiveListingPayload,
   vehicleCoreFieldsFromWizard,
   type ListingUpdatePayload,
 } from "@/services/createListingService";
@@ -516,7 +517,7 @@ export function DirectPurchaseFinancingDetails() {
         id: nextListingId,
         // The row as saved now: a draft restored later keeps newer work only
         // while the row is still this version.
-        ...(saved ? rowAlignmentAfterSave({ known: data, saved, payload }) : {}),
+        ...(saved ? rowAlignmentAfterSave({ known: data, saved, payload: effectiveListingPayload(payload) }) : {}),
       };
 
       updateData(financingPatchWithId);

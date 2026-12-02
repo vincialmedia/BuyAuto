@@ -24,6 +24,7 @@ import {
   rowAlignmentAfterSave,
   toWizardPatchFromListing,
 } from "../src/components/buyauto/create-listing/listingRowPatch";
+import { isKnownDraftVersion, rememberDraftVersion } from "../src/services/listingDraftVersions";
 import type { ListingData } from "../src/lib/buyauto/types";
 
 type Draft = Partial<ListingData> & { [key: string]: unknown };
@@ -360,8 +361,57 @@ const otherDevice = { ...afterPlan, mileage_km: 48000 };
 assert.deepEqual(rowAlignmentAfterSave({ known, saved: otherDevice, payload: { id: "row-1", price_plan: "extended" } }), known);
 // ...unless this save wrote km itself (Step 1 writes mileage_km).
 assert.deepEqual(rowAlignmentAfterSave({ known, saved: otherDevice, payload: { id: "row-1", price_plan: "extended", mileage_km: 48000 } }), rowAlignment(otherDevice));
+// The first plan saved on a row records the plan choice with it.
+const noPlan = { ...row, price_plan: null };
+assert.deepEqual(rowAlignmentAfterSave({ known: rowAlignment(noPlan) as Draft, saved: afterPlan, payload: { id: "row-1", price_plan: "extended" } }), rowAlignment(afterPlan));
+// A key sent as null is written: clearing a field is this tab's own change.
+const cleared = { ...row, remaining_months: null };
+assert.deepEqual(rowAlignmentAfterSave({ known, saved: cleared, payload: { id: "row-1", remaining_months: null } }), rowAlignment(cleared));
 // No earlier alignment (the row was just created): take it.
 assert.deepEqual(rowAlignmentAfterSave({ known: {}, saved: otherDevice, payload: { id: "row-1" } }), rowAlignment(otherDevice));
+// An insert (no id) is a new row with only this tab's work, even when the tab
+// still knew the fields of an earlier row that is gone.
+assert.deepEqual(rowAlignmentAfterSave({ known, saved: { ...otherDevice, id: "row-2" }, payload: { price_plan: "extended" } }), rowAlignment({ ...otherDevice, id: "row-2" }));
+// A key left undefined isn't sent, so it isn't written: another device's description stays a change.
+const otherDescription = { ...afterPlan, description: "Von einem anderen Gerät" };
+assert.deepEqual(rowAlignmentAfterSave({ known, saved: otherDescription, payload: { id: "row-1", price_plan: "extended", description: undefined } }), known);
+assert.deepEqual(rowAlignmentAfterSave({ known, saved: otherDescription, payload: { id: "row-1", price_plan: "extended", description: "Von einem anderen Gerät" } }), rowAlignment(otherDescription));
+// The contract-end trigger dates the contract again in a save that changes the months or the offer.
+const datedRow = { ...row, contract_end_date: "2028-12-01" };
+const knownDated = rowAlignment(datedRow) as Draft;
+const redated = { ...datedRow, remaining_months: 18, contract_end_date: "2028-06-01" };
+assert.deepEqual(rowAlignmentAfterSave({ known: knownDated, saved: redated, payload: { id: "row-1", remaining_months: 18 } }), rowAlignment(redated));
+const offer18 = { enabled: false, lease_takeover_offer: { enabled: true, price_per_month_chf: 450, remaining_months: 18 } };
+const offerRedated = { ...datedRow, leasing_offer: offer18, contract_end_date: "2028-06-01" };
+assert.deepEqual(rowAlignmentAfterSave({ known: knownDated, saved: offerRedated, payload: { id: "row-1", leasing_offer: offer18 } }), rowAlignment(offerRedated));
+// A set contract end that moved in a save that changed no months came from elsewhere.
+const redatedElsewhere = { ...datedRow, price_plan: "extended", contract_end_date: "2028-06-01" };
+assert.deepEqual(rowAlignmentAfterSave({ known: knownDated, saved: redatedElsewhere, payload: { id: "row-1", price_plan: "extended" } }), knownDated);
+// Months or an offer written as this tab knew them move no date either: a
+// Leasingübernahme's Step 1 and Step 4 send the leasing_offer: null its row
+// already holds, while another device picked another day.
+const takeoverRow = { ...datedRow, deal_type: "lease_takeover", financing_type: null, leasing_offer: null, price_per_month_chf: 450 };
+const knownTakeover = rowAlignment(takeoverRow) as Draft;
+const photos = ["https://img.test/p3.jpg"];
+const dayElsewhere = { ...takeoverRow, images: photos, contract_end_date: "2028-12-20" };
+const step4Payload = { id: "row-1", images: photos, cover_image_index: 0, deal_type: "lease_takeover", financing_type: null, leasing_offer: null, purchase_price_chf: null };
+assert.deepEqual(rowAlignmentAfterSave({ known: knownTakeover, saved: dayElsewhere, payload: step4Payload }), knownTakeover);
+assert.deepEqual(rowAlignmentAfterSave({ known: knownTakeover, saved: { ...takeoverRow, images: photos }, payload: step4Payload }), rowAlignment({ ...takeoverRow, images: photos }));
+assert.deepEqual(rowAlignmentAfterSave({ known: knownDated, saved: { ...datedRow, contract_end_date: "2028-12-20" }, payload: { id: "row-1", remaining_months: 24 } }), knownDated);
+// A row with months but no contract end yet (an older row) gets one on any save.
+const firstDated = { ...afterPlan, contract_end_date: "2028-03-01" };
+assert.deepEqual(rowAlignmentAfterSave({ known, saved: firstDated, payload: { id: "row-1", price_plan: "extended" } }), rowAlignment(firstDated));
+// The catalog trigger fills an empty vehicle id on any save...
+const filledIds = { ...afterPlan, make_id: "m-audi", model_id: "m-a4" };
+assert.deepEqual(rowAlignmentAfterSave({ known, saved: filledIds, payload: { id: "row-1", price_plan: "extended" } }), rowAlignment(filledIds));
+// ...and never overwrites a set one: a changed id came from elsewhere, even in a save that wrote the names.
+const knownIds = rowAlignment({ ...row, make_id: "m-audi", model_id: "m-a4" }) as Draft;
+const otherModel = { ...row, model: "A6", make_id: "m-audi", model_id: "m-a6" };
+assert.deepEqual(rowAlignmentAfterSave({ known: knownIds, saved: otherModel, payload: { id: "row-1", brand: "Audi", model: "A6" } }), knownIds);
+assert.deepEqual(rowAlignmentAfterSave({ known: knownIds, saved: otherModel, payload: { id: "row-1", brand: "Audi", model: "A6", model_id: "m-a6" } }), rowAlignment(otherModel));
+assert.deepEqual(rowAlignmentAfterSave({ known: knownIds, saved: { ...row, brand: "BMW", make_id: "m-bmw", model_id: "m-a4" }, payload: { id: "row-1", brand: "BMW" } }), knownIds);
+// It never fills variant_id: a variant picked on another device stays a change.
+assert.deepEqual(rowAlignmentAfterSave({ known, saved: { ...afterPlan, variant_id: "v-40" }, payload: { id: "row-1", price_plan: "extended" } }), known);
 
 // changesSellerFields: only keys the incoming data carries, empty and missing alike.
 assert.equal(changesSellerFields({ km: 48000, description: "" }, { km: 48000, description: null } as never), false);
@@ -369,5 +419,27 @@ assert.equal(changesSellerFields({ km: 48000 }, { km: 47000 }), true);
 assert.equal(changesSellerFields({ km: 48000, price_per_month_chf: 0 }, { km: 48000 }), false); // missing from the draft: no change
 assert.equal(changesSellerFields({ title: "Audi A4" }, { title: "Audi A4 40 TDI" }, DERIVED_STEP_KEYS), false);
 assert.equal(changesSellerFields({ furthest_step: 2 } as never, { furthest_step: 5 } as never), false);
+
+// Known draft versions: a later run of the wizard restores nothing from a
+// version this page saved or restored itself.
+const savedHere = { id: "draft-1", updated_at: "2026-03-01T10:00:00.123+00:00" };
+assert.equal(isKnownDraftVersion(savedHere), false);
+rememberDraftVersion(savedHere);
+assert.equal(isKnownDraftVersion(savedHere), true);
+// A save from elsewhere is a new version; versions are per draft.
+assert.equal(isKnownDraftVersion({ ...savedHere, updated_at: "2026-03-01T10:00:04.456+00:00" }), false);
+assert.equal(isKnownDraftVersion({ ...savedHere, id: "draft-2" }), false);
+// Without an id or a version there is nothing to remember.
+rememberDraftVersion({ id: "draft-3", updated_at: "" });
+assert.equal(isKnownDraftVersion({ id: "draft-3", updated_at: "" }), false);
+rememberDraftVersion({ id: undefined as never, updated_at: "2026-03-01T10:00:00.123+00:00" });
+assert.equal(isKnownDraftVersion({ id: undefined as never, updated_at: "2026-03-01T10:00:00.123+00:00" }), false);
+// The newest 50 per draft stay known.
+for (let i = 0; i < 60; i++) rememberDraftVersion({ id: "draft-4", updated_at: `v${i}` });
+rememberDraftVersion({ id: "draft-4", updated_at: "v59" });
+assert.deepEqual(
+  ["v9", "v10", "v59"].map((v) => isKnownDraftVersion({ id: "draft-4", updated_at: v })),
+  [false, true, true]
+);
 
 console.log("test-wizard-resume: all checks passed");

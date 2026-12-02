@@ -60,8 +60,25 @@ export function isEmailNotConfirmed(error: unknown): boolean {
   return e?.code === "email_not_confirmed" || /email not confirmed/i.test(String(e?.message ?? ""));
 }
 
-/** Supabase's answer to a confirmation email asked for within a minute of the last one. */
+/**
+ * Supabase's answer when the project's email budget (Authentication → Rate
+ * Limits, per hour, for all auth emails together) is used up: no sign-up,
+ * reset or resend email goes out until it refills, which can take up to an
+ * hour. It has the same code as the minute per address below; only the
+ * message tells them apart.
+ */
+export function isEmailSendCapReached(error: unknown): boolean {
+  const e = error as { message?: unknown } | null;
+  return /email rate limit exceeded/i.test(String(e?.message ?? ""));
+}
+
+/**
+ * Supabase's answer to an email asked for within a minute of the last one to
+ * the same address, or to too many requests from one network in a few
+ * minutes. Both clear within about a minute. Not the email budget above.
+ */
 export function isResendTooSoon(error: unknown): boolean {
+  if (isEmailSendCapReached(error)) return false;
   const e = error as { status?: unknown; code?: unknown; message?: unknown } | null;
   return (
     e?.status === 429 ||
@@ -168,7 +185,7 @@ const authService = {
    * Sends the sign-up confirmation email again, for an address that signed up
    * but hasn't confirmed yet (the link expired or got lost). The new link
    * replaces the old one. Supabase sends one per address and minute at most;
-   * check isResendTooSoon() on the error.
+   * check isResendTooSoon() and isEmailSendCapReached() on the error.
    *
    * auth-js sends no PKCE challenge with a resend, so the new link signs in
    * only through the /auth/confirm (token_hash) Confirm-signup template.

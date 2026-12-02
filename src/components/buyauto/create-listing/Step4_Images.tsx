@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/router";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { uploadListingImages } from "@/services/storageService";
 import { useWizard } from "./ListingWizard";
 import { rowAlignmentAfterSave } from "./listingRowPatch";
 import { useToast } from '@/hooks/use-toast';
-import { createOrUpdateListing } from '@/services/createListingService';
+import { createOrUpdateListing, effectiveListingPayload } from '@/services/createListingService';
 import { uploadOptimizedImage } from "@/services/storageService";
 import { removeGuestImage, saveGuestImages } from "@/lib/buyauto/guestImageStore";
 
@@ -37,6 +37,28 @@ export function Step4_Images() {
   const [imageItems, setImageItems] = useState<ImageItem[]>(() =>
     images.map((url: string, index: number) => ({ id: `${index}-${Date.now()}`, url }))
   );
+  // The list as it stands now, also for an upload that ends after a change.
+  const imageItemsRef = useRef(imageItems);
+  imageItemsRef.current = imageItems;
+  const syncedItemsRef = useRef(0);
+
+  // The photos can change while this step is open (a draft restored from
+  // another device, the listing row read back on tab return). Show those, so
+  // the next add, removal or reorder starts from them, not from the list the
+  // step was opened with. Items already shown keep their id.
+  const imagesKey = JSON.stringify(images);
+  useEffect(() => {
+    const urls = JSON.parse(imagesKey) as string[];
+    setImageItems((items) => {
+      if (items.length === urls.length && items.every((item, index) => item.url === urls[index])) return items;
+      const shown = new Map(items.map((item) => [item.url, item]));
+      return urls.map((url) => {
+        const item = shown.get(url);
+        shown.delete(url);
+        return item ?? { id: `synced-${(syncedItemsRef.current += 1)}`, url };
+      });
+    });
+  }, [imagesKey]);
 
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
     if ((imageItems.length + acceptedFiles.length) > maxPhotos) {
@@ -79,7 +101,7 @@ export function Step4_Images() {
       const newUrls = await uploadListingImages(acceptedFiles, user.id);
       const newImageItems = newUrls.map((url, index) => ({ id: `${url}-${index}`, url }));
       
-      const updatedItems = [...imageItems, ...newImageItems];
+      const updatedItems = [...imageItemsRef.current, ...newImageItems];
       setImageItems(updatedItems);
       
       const updatedUrls = updatedItems.map(item => item.url);
@@ -200,7 +222,7 @@ export function Step4_Images() {
         const saved = await createOrUpdateListing(imagesPayload, user);
         // The row as saved now: a draft restored later keeps newer work only
         // while the row is still this version.
-        if (saved) updateData(rowAlignmentAfterSave({ known: data, saved, payload: imagesPayload }));
+        if (saved) updateData(rowAlignmentAfterSave({ known: data, saved, payload: effectiveListingPayload(imagesPayload) }));
       }
 
       toast({

@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   attributionFieldsFromWizard,
   createOrUpdateListing,
+  effectiveListingPayload,
   getListingByIdForOwner,
   vehicleCoreFieldsFromWizard,
 } from "@/services/createListingService";
@@ -841,7 +842,7 @@ export default function Step5_PreviewAndPay() {
           // still this version.
           updateData({
             ...(saved.id !== data.id ? { id: saved.id } : {}),
-            ...rowAlignmentAfterSave({ known: data, saved, payload: payload as Record<string, unknown> }),
+            ...rowAlignmentAfterSave({ known: data, saved, payload: effectiveListingPayload(payload) }),
           } as any);
           // Link the draft to the listing it just spawned, so the delete
           // trigger and the reminder's skip guard can both find it even if the

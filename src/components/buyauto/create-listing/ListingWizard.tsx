@@ -10,10 +10,23 @@ import ProgressBar from "./ProgressBar";
 import Step1_VehicleData from "./Step1_VehicleData";
 import Step2_LeasingDetails from "./Step2_LeasingDetails";
 import type { ListingData } from "@/lib/buyauto/types";
-import { changesSellerFields, restoredFromDraftAndRow, rowAlignment, toWizardPatchFromListing } from "./listingRowPatch";
+import {
+  changesSellerFields,
+  listingRowVersion,
+  restoredFromDraftAndRow,
+  rowAlignment,
+  toWizardPatchFromListing,
+} from "./listingRowPatch";
 import { useAuth } from "@/contexts/AuthContext";
 import { checkOwnedListingExists, getListingByIdForOwner, type ListingUpdatePayload } from "@/services/createListingService";
-import { createListingDraft, getListingDraftById, getMyListingDrafts, updateListingDraft } from "@/services/listingDraftService";
+import {
+  createListingDraft,
+  getListingDraftById,
+  getMyListingDrafts,
+  isKnownDraftVersion,
+  rememberDraftVersion,
+  updateListingDraft,
+} from "@/services/listingDraftService";
 import {
   clearGuestImages,
   loadGuestImages,
@@ -135,6 +148,9 @@ const RECHNER_SEED_PARAMS = [
   "src", "plan", "make_id", "model_id", "variant_id", "brand", "model", "year", "km", "tg", "price", "gearbox", "drivetrain",
 ];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// A linked listing row confirmed gone: its id and the version recorded for it.
+const WITHOUT_ROW = { id: undefined, listing_row_version: undefined, listing_row_fields: undefined } as const;
 
 /**
  * Wizard data for a listing started from the Rechner, or null for any other
@@ -324,10 +340,11 @@ export default function ListingWizard() {
   // visit: the loader also re-runs on sign-in, when ?draft= is added and when
   // a signed-in tab is focused again, and none of those may move the step.
   const resumeAppliedRef = useRef(false);
-  // A run actually restored a draft. Until one has, a later run (the first
-  // could not look for a draft, e.g. a load error) may still open the draft at
-  // its step, as long as the seller hasn't moved or touched anything.
-  const restoredOnceRef = useRef(false);
+  // This page holds a draft: a run restored one, or its autosave created one.
+  // Until then, a later run (the first could not look for a draft, e.g. a
+  // load error) may still open the draft at its step, as long as the seller
+  // hasn't moved or touched anything.
+  const holdsDraftRef = useRef(false);
   // The seller changed the step themselves (Weiter, Zurück, the progress bar).
   const sellerMovedRef = useRef(false);
   // Remounts the open step, so a form that reads the data only on mount shows
@@ -397,6 +414,7 @@ export default function ListingWizard() {
           }
         }
         draftIdRef.current = id;
+        holdsDraftRef.current = true;
         guestDraftKeyRef.current = null;
         setDraftId(id);
         return id;
@@ -701,9 +719,9 @@ export default function ListingWizard() {
         const resumeAt = (restored: Partial<ListingData>, lostPhotos: number): number | undefined => {
           const stored = typeof restored.furthest_step === "number" ? restored.furthest_step : undefined;
           if (lostPhotos > 0) setLostGuestPhotos(true);
-          if (resumeAppliedRef.current && (restoredOnceRef.current || workInProgress())) return stored;
+          if (resumeAppliedRef.current && (holdsDraftRef.current || workInProgress())) return stored;
           resumeAppliedRef.current = true;
-          restoredOnceRef.current = true;
+          holdsDraftRef.current = true;
           if (router.query.payment_confirmed === "true" || typeof editQuery === "string") return stored;
           const step = resumeStepForRestore({ ...createEmptyListingData(), ...restored }, { isGarage, lostPhotos });
           if (step > currentStepRef.current) {
@@ -716,8 +734,8 @@ export default function ListingWizard() {
         // A later run that restored data into an open form step the seller
         // hasn't touched: remount it, since Steps 1-3 read the data only on
         // mount (otherwise the autosave would write their old values back).
-        // Not Steps 4 and 5: they read the data directly, and Step 5's card
-        // form must survive a tab switch.
+        // Not Steps 4 and 5: they follow the data (Step 4's photo list too),
+        // and Step 5's card form must survive a tab switch.
         const showRestored = (restored: Partial<ListingData>) => {
           if (!laterRun || currentStepRef.current > 3 || workInProgress()) return;
           // Only what the open form doesn't show yet: compared with the data it
@@ -753,7 +771,27 @@ export default function ListingWizard() {
             const base = { ...createEmptyListingData(), ...draftData } as ListingData;
             return { ...base, ...restoredFromDraftAndRow({ draft: draftData, listing: linked.listing, prev: base }) };
           }
-          return linked.gone ? { ...draftData, id: undefined } : draftData;
+          return linked.gone ? { ...draftData, ...WITHOUT_ROW } : draftData;
+        };
+
+        // A later run that read back this page's own draft: only the linked
+        // row comes in, and only if it changed since this page last matched it
+        // (a «Weiter» on another device, an admin), as a changed row wins in
+        // any restore. A row confirmed gone drops its id.
+        const refreshLinkedListing = async () => {
+          const linked = await readLinkedListing(dataRef.current.id);
+          if (linked.gone) {
+            setData((prev) => ({ ...prev, ...WITHOUT_ROW }));
+            return;
+          }
+          const listing = linked.listing;
+          if (!listing || listingRowVersion(listing) === dataRef.current.listing_row_version) return;
+          const fromRow = {
+            ...toWizardPatchFromListing(listing, { ...createEmptyListingData(), ...dataRef.current } as ListingData),
+            ...rowAlignment(listing),
+          };
+          setData((prev) => ({ ...prev, ...fromRow }));
+          showRestored(fromRow);
         };
 
         if (!user) {
@@ -801,6 +839,24 @@ export default function ListingWizard() {
 
         if (typeof draftQuery === "string" && draftQuery.length > 0) {
           const draft = await getListingDraftById({ user, draftId: draftQuery });
+          // A later run reading back the draft this page holds, in a version
+          // it saved or restored itself: the page has all of it and may have
+          // moved on since (an edit undone after the last autosave), so the
+          // draft restores nothing. Only for the draft this page holds: the
+          // versions are known per tab, and an earlier wizard in this tab may
+          // have seen the draft this one couldn't load.
+          if (draft && laterRun && draft.id === draftIdRef.current && isKnownDraftVersion(draft)) {
+            if (!isGarage) await refreshLinkedListing();
+            setIsLoadingFromQuery(false);
+            return;
+          }
+          // A draft this page doesn't hold, found while the seller works on
+          // something new (the first load failed): as in the resume path below,
+          // the new work keeps its own draft and this one stays as it is.
+          if (draft && laterRun && draft.id !== draftIdRef.current && workInProgress()) {
+            setIsLoadingFromQuery(false);
+            return;
+          }
           if (draft) {
             setDraftIdSynced(draft.id);
             const draftDataRaw = (draft.data as any) ?? {};
@@ -821,6 +877,7 @@ export default function ListingWizard() {
               setData((prev) => ({ ...prev, ...(restored as any), ...(furthest ? { furthest_step: furthest } : {}) }));
               showRestored(restored);
             }
+            rememberDraftVersion(draft);
           }
           setIsLoadingFromQuery(false);
           return;
@@ -844,7 +901,9 @@ export default function ListingWizard() {
         // from scratch while recoverable work exists. This is the path a seller
         // lands on after the signup email round trip — before this check, their
         // guest draft was silently ignored and the wizard came up empty.
-        if (!isGarage && typeof window !== "undefined") {
+        // Not on a Stripe return: Step 5 closes the draft the page holds once
+        // the payment is confirmed, so it must not hold one picked up here.
+        if (!isGarage && typeof window !== "undefined" && router.query.payment_confirmed !== "true") {
           // 1) A guest draft in localStorage is unmigrated pre-sign-in work
           //    (it is removed once a server draft owns the state). Adopt it.
           let guestDraft: Partial<ListingData> | null = null;
@@ -894,11 +953,15 @@ export default function ListingWizard() {
           //    (empty autosave shells are skipped). Not for a Rechner link: the
           //    seller asked to list the car they just valued, and server drafts
           //    stay safe in the dashboard's draft list.
-          // On a later run (the first could not look), only into a wizard the
-          // seller hasn't started working in: new work gets its own draft and
-          // the older one stays in the dashboard's list, instead of the two
-          // being mixed.
-          if (!rechnerSeed && !rechnerSeededRef.current && !(laterRun && workInProgress())) {
+          // On a later run (the first could not look), only into a wizard that
+          // holds no draft and that the seller hasn't started working in: new
+          // work gets its own draft and the older one stays in the dashboard's
+          // list, instead of the two being mixed. A page that holds or closed a
+          // draft (a publish removes ?draft=) never takes up another one.
+          const mayResume = () =>
+            !laterRun ||
+            !(holdsDraftRef.current || draftIdRef.current !== null || draftClosedRef.current || workInProgress());
+          if (!rechnerSeed && !rechnerSeededRef.current && mayResume()) {
             try {
               const drafts = await getMyListingDrafts({ user });
               const resumable = drafts.find((d) =>
@@ -917,7 +980,7 @@ export default function ListingWizard() {
                 : null;
               // The seller may have started while the lookups ran: then their new
               // work gets its own draft and the found one stays in the list.
-              if (resumable && found && !(laterRun && workInProgress())) {
+              if (resumable && found && mayResume()) {
                 const { restored, pairs, lostPhotos } = found;
                 setDraftIdSynced(resumable.id);
                 setGuestImageFiles(pairs);
@@ -928,6 +991,7 @@ export default function ListingWizard() {
                   ...(furthest ? { furthest_step: furthest } : {}),
                 }));
                 showRestored(restored);
+                rememberDraftVersion(resumable);
                 await router.replace(
                   { pathname: router.pathname, query: { ...router.query, draft: resumable.id } },
                   undefined,

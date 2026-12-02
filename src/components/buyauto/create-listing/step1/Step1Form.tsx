@@ -8,7 +8,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 
 import { supabase } from "@/integrations/supabase/client";
-import { createOrUpdateListing, type ListingUpdatePayload } from "@/services/createListingService";
+import { createOrUpdateListing, effectiveListingPayload, type ListingUpdatePayload } from "@/services/createListingService";
 import { updateListingDraft } from "@/services/listingDraftService";
 import { getMyGarage } from "@/services/garageService";
 
@@ -58,6 +58,11 @@ function isEmptyValue(v: unknown): boolean {
   return false;
 }
 
+/** A Typenschein-Nr. as the lookup sends it: upper case, no spaces, dots or dashes. */
+function normalizeTgNr(value: string): string {
+  return value.trim().toUpperCase().replace(/[\s.\-]/g, "");
+}
+
 export function Step1Form() {
   const router = useRouter();
   const { toast } = useToast();
@@ -87,9 +92,10 @@ export function Step1Form() {
   const [tgLoading, setTgLoading] = useState(false);
   // A Typenschein-Nr. typed but not looked up yet, or a lookup still running,
   // is work the draft snapshot doesn't hold: the wizard must not remount it away.
-  const savedTgNr = typeof (data as any)?.tg_nr === "string" ? (data as any).tg_nr : "";
+  // Both sides normalized, so a number saved in another spelling isn't work.
+  const savedTgNr = typeof (data as any)?.tg_nr === "string" ? normalizeTgNr((data as any).tg_nr) : "";
   useEffect(() => {
-    registerStepBusy(() => tgLoading || tgInput.trim().toUpperCase().replace(/[\s.\-]/g, "") !== savedTgNr);
+    registerStepBusy(() => tgLoading || normalizeTgNr(tgInput) !== savedTgNr);
     return () => registerStepBusy(() => false);
   }, [registerStepBusy, savedTgNr, tgInput, tgLoading]);
   const [tgStatus, setTgStatus] = useState<"idle" | "success" | "error">("idle");
@@ -357,7 +363,7 @@ export function Step1Form() {
   };
 
   const onDecodeTg = async () => {
-    const tg = tgInput.trim().toUpperCase().replace(/[\s.\-]/g, "");
+    const tg = normalizeTgNr(tgInput);
     setTgInput(tg);
     setTgError(null);
 
@@ -794,7 +800,9 @@ export function Step1Form() {
       const result = await createOrUpdateListing(payload, user);
       // The row as saved now: a draft restored later keeps newer work only
       // while the row is still this version.
-      const rowVersion = result ? rowAlignmentAfterSave({ known: data, saved: result, payload }) : {};
+      const rowVersion = result
+        ? rowAlignmentAfterSave({ known: data, saved: result, payload: effectiveListingPayload(payload) })
+        : {};
 
       updateData({
         ...payload,

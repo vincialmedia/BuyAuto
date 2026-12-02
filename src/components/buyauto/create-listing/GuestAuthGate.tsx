@@ -9,7 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { queueLoginEvent, setUser, track } from "@/lib/analytics";
 import authService, { isEmailNotConfirmed } from "@/services/authService";
 import GoogleSignInButton from "@/components/buyauto/auth/GoogleSignInButton";
-import ResendSignupLink from "@/components/buyauto/auth/ResendSignupLink";
+import ResendSignupLink, { rateLimitMessage } from "@/components/buyauto/auth/ResendSignupLink";
 import { canOfferGoogleSignIn } from "@/lib/buyauto/googleSignIn";
 import { authEmailRedirectUrl } from "@/lib/buyauto/authRedirect";
 
@@ -109,6 +109,9 @@ export default function GuestAuthGate() {
         }
         // "Email not confirmed": expected until the link is clicked. Silent.
       } catch {
+        // Left while the request ran («Andere E-Mail-Adresse verwenden»): the
+        // form, or a new confirmation screen, owns the state now.
+        if (stopped) return;
         // Anything else (rate limit, network, changed password): stop and
         // leave the screen as it is.
         stop();
@@ -216,7 +219,7 @@ export default function GuestAuthGate() {
           : "E-Mail oder Passwort ist falsch."
         : emailAlreadyExists
           ? "Diese E-Mail existiert bereits, bitte logge dich ein."
-          : raw || "Etwas ist schiefgelaufen. Bitte versuche es erneut.";
+          : rateLimitMessage(err) ?? (raw || "Etwas ist schiefgelaufen. Bitte versuche es erneut.");
       // Flip over to the login tab so the user can sign in with the existing account.
       if (emailAlreadyExists) setMode("login");
       toast({ title: "Anmeldung fehlgeschlagen", description: msg, variant: "destructive" });
@@ -227,10 +230,12 @@ export default function GuestAuthGate() {
 
   if (confirmSent) {
     const fromLogin = confirmReason === "login";
-    // Ends the retries (the effect's cleanup) and shows the form again.
-    const backToForm = () => {
+    // Ends the retries (the effect's cleanup) and shows the form again: the
+    // login tab to sign in, or the tab the screen came from to change the
+    // address (a sign-up keeps its names).
+    const backToForm = (nextMode: "login" | "register") => {
       setConfirmSent(false);
-      setMode("login");
+      setMode(nextMode);
     };
     return (
       <div className="mx-auto max-w-md rounded-3xl border border-neutral-200 bg-white p-6 sm:p-8 text-center shadow-sm">
@@ -241,7 +246,8 @@ export default function GuestAuthGate() {
           fromLogin ? (
             <p className="mt-2 text-sm text-neutral-600">
               Deine E-Mail-Adresse <span className="font-medium">{email.trim()}</span> ist noch nicht bestätigt.
-              Ist der Link abgelaufen? Hier bekommst du einen neuen – danach geht es automatisch weiter.
+              Tipp auf den Link in unserer E-Mail oder hol dir unten einen neuen – danach geht es hier automatisch
+              weiter. Lass diese Seite offen.
             </p>
           ) : (
             <p className="mt-2 text-sm text-neutral-600">
@@ -263,7 +269,7 @@ export default function GuestAuthGate() {
               )}{" "}
               Schon bestätigt? Dann melde dich hier an.
             </p>
-            <Button type="button" className="mt-4" onClick={backToForm}>
+            <Button type="button" className="mt-4" onClick={() => backToForm("login")}>
               Anmelden
             </Button>
           </>
@@ -274,7 +280,11 @@ export default function GuestAuthGate() {
           className="mt-4"
         />
         {retrying && (
-          <button type="button" className="mt-4 text-sm text-neutral-500 underline" onClick={backToForm}>
+          <button
+            type="button"
+            className="mt-4 text-sm text-neutral-500 underline"
+            onClick={() => backToForm(fromLogin ? "login" : "register")}
+          >
             Andere E-Mail-Adresse verwenden
           </button>
         )}
