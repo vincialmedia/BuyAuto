@@ -415,6 +415,18 @@ assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: planElsew
 assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: ownRedate, payload: monthsPayload, now: new Date("2026-11-30T23:30:00Z") }), rowAlignment(ownRedate));
 assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: ownRedate, payload: monthsPayload, now: new Date("2026-11-30T22:30:00Z") }), rowAlignment(ownRedate));
 assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: ownRedate, payload: monthsPayload, now: new Date("2026-11-30T21:00:00Z") }), knownLastMonth);
+// The slack goes back too: a save the database ran just before the turn of
+// the month, its reply handled just after (or a clock running ahead).
+const knownOctober = rowAlignment({ ...row, contract_end_date: "2028-10-01" }) as Draft;
+const novemberRedate = { ...ownRedate, contract_end_date: "2028-11-01" };
+assert.deepEqual(rowAlignmentAfterSave({ known: knownOctober, saved: novemberRedate, payload: monthsPayload, now: new Date("2026-11-30T23:00:01Z") }), rowAlignment(novemberRedate));
+assert.deepEqual(rowAlignmentAfterSave({ known: knownOctober, saved: novemberRedate, payload: monthsPayload, now: new Date("2026-12-01T01:00:00Z") }), knownOctober);
+// More than 1200 months date the contract 1200 months on, as the trigger does.
+const knownLong = rowAlignment({ ...row, remaining_months: 1500, contract_end_date: "2126-11-01" }) as Draft;
+const longRedate = { ...ownRedate, remaining_months: 1500, contract_end_date: "2126-12-01" };
+const longPayload = { ...monthsPayload, remaining_months: 1500 };
+assert.deepEqual(rowAlignmentAfterSave({ known: knownLong, saved: longRedate, payload: longPayload, now: inDecember }), rowAlignment(longRedate));
+assert.deepEqual(rowAlignmentAfterSave({ known: knownLong, saved: { ...longRedate, contract_end_date: "2151-12-01" }, payload: longPayload, now: inDecember }), knownLong);
 // The months can come from the takeover offer (a Direktkauf's), as a number or as text.
 const offerOnly = { ...row, remaining_months: null, leasing_offer: offer18 };
 const knownOffer = rowAlignment({ ...offerOnly, contract_end_date: "2028-05-01" }) as Draft;

@@ -305,6 +305,13 @@ export default function ListingWizard() {
 
   const [currentStep, setCurrentStep] = useState(1);
   const [isComplete, setIsComplete] = useState(false);
+  // For the loader: a page that published takes up no draft. Set together with
+  // the state, so a draft lookup that ends right after the publish sees it.
+  const isCompleteRef = useRef(false);
+  const setIsCompleteSynced = useCallback((complete: boolean) => {
+    isCompleteRef.current = complete;
+    setIsComplete(complete);
+  }, []);
   const [guestImageFiles, setGuestImageFiles] = useState<{ url: string; file: File }[]>([]);
   const [draftId, setDraftId] = useState<string | null>(null);
   const [data, setData] = useState<ListingData>(() => createEmptyListingData());
@@ -573,7 +580,7 @@ export default function ListingWizard() {
       nextStep,
       prevStep,
       isComplete,
-      setIsComplete,
+      setIsComplete: setIsCompleteSynced,
       getMaxPhotos,
       guestImageFiles,
       setGuestImageFiles,
@@ -592,6 +599,7 @@ export default function ListingWizard() {
       nextStep,
       prevStep,
       isComplete,
+      setIsCompleteSynced,
       getMaxPhotos,
       guestImageFiles,
       draftId,
@@ -885,7 +893,17 @@ export default function ListingWizard() {
 
         if (typeof editQuery === "string" && editQuery.length > 0) {
           const listing = await getListingByIdForOwner(editQuery, user);
-          if (listing) {
+          // A later run (a tab return) that reads back the listing this page
+          // edits, unchanged since the page last matched it, brings nothing:
+          // what isn't saved yet stays (a looked-up Typenschein, photos added
+          // or removed on Step 4), and Step 5 still compares a plan picked on
+          // Step 3 with the paid one. A row changed elsewhere still comes in.
+          const unchanged =
+            laterRun &&
+            listing &&
+            (listing as { id?: unknown }).id === dataRef.current.id &&
+            listingRowVersion(listing) === dataRef.current.listing_row_version;
+          if (listing && !unchanged) {
             setDraftIdSynced(null);
             setData((prev) => ({
               ...prev,
@@ -957,7 +975,8 @@ export default function ListingWizard() {
           // holds no draft and that the seller hasn't started working in: new
           // work gets its own draft and the older one stays in the dashboard's
           // list, instead of the two being mixed. A page that holds or closed a
-          // draft (a publish removes ?draft=) never takes up another one.
+          // draft (a publish removes ?draft=) never takes up another one, nor
+          // does a page that published.
           // Except its own: this page restored the guest draft before the
           // sign-in and another tab migrated it since (the server draft has the
           // guest draft's key as its id). Then only that draft comes in.
@@ -968,6 +987,7 @@ export default function ListingWizard() {
           const mayResume = () =>
             !laterRun ||
             !(
+              isCompleteRef.current ||
               (holdsDraftRef.current && !ownGuestDraftId) ||
               draftIdRef.current !== null ||
               draftClosedRef.current ||
