@@ -346,11 +346,13 @@ export function DirectPurchaseFinancingDetails() {
       const nextOffer = { ...currentOffer };
       delete nextOffer.lease_takeover_offer;
 
-      // The contract end date belongs to the takeover offer and goes with it.
+      // The contract end date belongs to the takeover offer and goes with it,
+      // and so does the monthly rate a listing row mirrors from the offer (the
+      // sync clears it too, but not if the seller leaves within 250 ms).
       if (!leasingEnabled) {
-        updateData({ leasing_offer: null, contract_end_date: null });
+        updateData({ leasing_offer: null, contract_end_date: null, price_per_month_chf: undefined });
       } else {
-        updateData({ leasing_offer: nextOffer, contract_end_date: null });
+        updateData({ leasing_offer: nextOffer, contract_end_date: null, price_per_month_chf: undefined });
       }
     }
   }, [clearErrors, data, getValues, leaseTakeoverEnabled, leasingEnabled, setValue, updateData]);
