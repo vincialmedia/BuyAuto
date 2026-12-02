@@ -474,6 +474,9 @@ export function Step1Form() {
         variants,
         data,
       });
+      // A picked variant missing from the list (still loading, failed, retired)
+      // can't be named: the title from the last «Weiter» stays.
+      const variantUnnamed = Boolean(values.variant_id) && !variants.some((v) => v.id === values.variant_id);
 
       return {
         ...values,
@@ -486,7 +489,7 @@ export function Step1Form() {
         catalog_needs_review: (data as any)?.catalog_needs_review ?? null,
         brand: makeName,
         model: modelName,
-        title,
+        ...(variantUnnamed ? {} : { title }),
         title_suffix: titleSuffix || null,
       } as any;
     });
