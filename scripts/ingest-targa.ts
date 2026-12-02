@@ -105,30 +105,19 @@ const DATA_COLUMNS = [
   "motor_typ",
   "vmax_kmh",
   "tg_erteilt",
-  "raw",
+  "anzahl_tueren",
+  "anzahl_plaetze",
+  "drehmoment_nm",
+  "leergewicht_von_kg",
+  "leergewicht_bis_kg",
   "source_updated_at",
 ] as const;
 
+// Built from DATA_COLUMNS, so a value can't land in a neighbouring column.
 function recordToRow(record: TgRecord, sourceUpdatedAt: string | null): unknown[] {
-  return [
-    record.tg_nr,
-    record.variante,
-    record.marke,
-    record.typ,
-    record.fahrzeugart,
-    record.karosserieform,
-    record.karosserieform_code,
-    record.treibstoff,
-    record.hubraum_ccm,
-    record.leistung_kw,
-    record.getriebe,
-    record.motor_marke,
-    record.motor_typ,
-    record.vmax_kmh,
-    record.tg_erteilt,
-    JSON.stringify(record.raw),
-    sourceUpdatedAt,
-  ];
+  return DATA_COLUMNS.map((column) =>
+    column === "source_updated_at" ? sourceUpdatedAt : record[column]
+  );
 }
 
 async function insertBatch(client: Client, rows: unknown[][]): Promise<void> {
@@ -211,7 +200,11 @@ async function main(): Promise<void> {
         motor_typ text,
         vmax_kmh integer,
         tg_erteilt date,
-        raw jsonb not null,
+        anzahl_tueren text,
+        anzahl_plaetze integer,
+        drehmoment_nm integer,
+        leergewicht_von_kg integer,
+        leergewicht_bis_kg integer,
         source_updated_at timestamptz
       )`);
   }
@@ -229,10 +222,7 @@ async function main(): Promise<void> {
     let inserted = 0;
 
     const result = await parseTargaStream(await decodedChunks(res.body), async (record) => {
-      if (samples.length < 3) {
-        // keep raw out of the sample log — it repeats every column
-        samples.push({ ...record, raw: {} });
-      }
+      if (samples.length < 3) samples.push(record);
       if (client) {
         pending.push(recordToRow(record, sourceUpdatedAt));
         if (pending.length >= BATCH_SIZE) {
@@ -253,9 +243,16 @@ async function main(): Promise<void> {
     console.log(result.headers.map((h) => `  - ${JSON.stringify(h)}`).join("\n"));
     console.log(`\nResolved column mapping:`);
     console.log(JSON.stringify(result.mapping, null, 2));
+    const unmapped = Object.keys(result.mapping).filter((field) => result.mapping[field] === null);
+    console.log(`Fields without a source column (stored as null): ${unmapped.join(", ") || "none"}`);
     console.log(`vmax_kmh = max of: ${JSON.stringify(result.vmaxColumns)}`);
     console.log(`\nParsed rows: ${result.rowCount} (skipped without TG-Nr: ${result.skipped})`);
-    console.log(`\nSample parsed records (raw omitted):`);
+    const unreadable = Object.entries(result.unreadable);
+    console.log(`\nUnreadable number cells (stored as null):${unreadable.length === 0 ? " none" : ""}`);
+    for (const [field, { count, examples }] of unreadable) {
+      console.log(`  ${field}: ${count}, e.g. ${examples.map((e) => JSON.stringify(e)).join(", ")}`);
+    }
+    console.log(`\nSample parsed records:`);
     console.log(JSON.stringify(samples, null, 2));
 
     if (result.rowCount === 0) {

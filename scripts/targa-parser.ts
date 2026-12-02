@@ -25,7 +25,11 @@ export interface TgRecord {
   motor_typ: string | null;
   vmax_kmh: number | null;
   tg_erteilt: string | null; // ISO date yyyy-mm-dd
-  raw: Record<string, string>;
+  anzahl_tueren: string | null; // free text, e.g. "4+1"
+  anzahl_plaetze: number | null;
+  drehmoment_nm: number | null;
+  leergewicht_von_kg: number | null;
+  leergewicht_bis_kg: number | null;
 }
 
 export interface ColumnMapping {
@@ -134,6 +138,30 @@ const CANDIDATES: Array<{ target: keyof ColumnMapping; matchers: Matcher[] }> = 
       (n) => n.includes("datum") && n.includes("typengenehmigung"),
     ],
   },
+  // The five below are the source keys the production migration
+  // tg_vehicle_types_extract_fields_drop_raw read from the old raw jsonb.
+  // Exact names only: a fuzzy match could fill a column from the wrong
+  // field without anyone noticing, a missing one shows as null in the log.
+  {
+    target: "anzahl_tueren",
+    matchers: [eq("anzahl tueren")], // "38 Anzahl Türen"
+  },
+  {
+    target: "anzahl_plaetze",
+    matchers: [eq("anzahl plaetze total von")], // "37 Anzahl Plätze Total von"
+  },
+  {
+    target: "drehmoment_nm",
+    matchers: [eq("md max nm")], // "29 Md. max Nm"
+  },
+  {
+    target: "leergewicht_von_kg",
+    matchers: [eq("leergewicht von")], // "52 Leergewicht von"
+  },
+  {
+    target: "leergewicht_bis_kg",
+    matchers: [eq("leergewicht bis")], // "52 Leergewicht bis"
+  },
 ];
 
 /**
@@ -197,6 +225,83 @@ export function parseDateOrNull(value: string | undefined): string | null {
   return null;
 }
 
+// --- Fields the production migration moved out of raw ------------------------
+// tg_vehicle_types_extract_fields_drop_raw filled these columns from the old
+// raw jsonb (the untrimmed cell) with this SQL:
+//   anzahl_tueren       nullif(btrim(ltrim(cell, '''')), '')
+//   anzahl_plaetze      nullif(btrim(cell), '')::integer
+//   drehmoment_nm       round(replace(nullif(btrim(cell), ''), ',', '.')::numeric)::integer
+//   leergewicht_*_kg    nullif(nullif(btrim(cell), ''), '0')::integer
+// The readers below apply the same rules, so a new ingest stores the same
+// values. Where the SQL would raise (a cell that is no number), a reader
+// throws; toRecord then stores null and reports the cell (ParseResult.unreadable)
+// instead of failing the whole ingest. Postgres also reads 1_000 and 0x10
+// (and 1e3 for the torque) as numbers; here they count as unreadable.
+
+/** btrim(text) with one argument: strips spaces only, not tabs or other whitespace. */
+function pgBtrim(value: string): string {
+  return value.replace(/^ +| +$/g, "");
+}
+
+const PG_INT4_MIN = -2147483648;
+const PG_INT4_MAX = 2147483647;
+// Postgres' number input also skips \t \n \v \f \r around the number.
+const PG_SPACE = "[ \\t\\n\\v\\f\\r]*";
+const PG_INTEGER = new RegExp(`^${PG_SPACE}([+-]?\\d+)${PG_SPACE}$`);
+const PG_DECIMAL = new RegExp(`^${PG_SPACE}([+-]?)(\\d*)(?:\\.(\\d*))?${PG_SPACE}$`);
+
+/** text::integer for a plain whole number; throws where the cast raises. */
+export function pgInteger(text: string): number {
+  const m = PG_INTEGER.exec(text);
+  const n = m ? Number(m[1]) : NaN;
+  if (!Number.isInteger(n) || n < PG_INT4_MIN || n > PG_INT4_MAX) {
+    throw new Error(`not an integer: ${JSON.stringify(text)}`);
+  }
+  return n === 0 ? 0 : n; // no -0
+}
+
+/**
+ * round(text::numeric)::integer for a plain decimal number: half away from
+ * zero, like Postgres rounds numeric. Throws where Postgres raises.
+ */
+export function pgRoundedInteger(text: string): number {
+  const m = PG_DECIMAL.exec(text);
+  if (!m || (m[2] === "" && !m[3])) {
+    throw new Error(`not a number: ${JSON.stringify(text)}`);
+  }
+  const [, sign, wholeDigits, fractionDigits = ""] = m;
+  // Only the first decimal decides: .5 and up rounds away from zero.
+  const magnitude = Number(wholeDigits || "0") + (fractionDigits.charAt(0) >= "5" ? 1 : 0);
+  const n = sign === "-" ? -magnitude : magnitude;
+  if (n < PG_INT4_MIN || n > PG_INT4_MAX) {
+    throw new Error(`out of integer range: ${JSON.stringify(text)}`);
+  }
+  return n === 0 ? 0 : n; // no -0
+}
+
+/** "38 Anzahl Türen": free text such as 4+1; leading apostrophes go. */
+export function readAnzahlTueren(cell: string): string | null {
+  return pgBtrim(cell.replace(/^'+/, "")) || null;
+}
+
+/** "37 Anzahl Plätze Total von". */
+export function readAnzahlPlaetze(cell: string): number | null {
+  const v = pgBtrim(cell);
+  return v === "" ? null : pgInteger(v);
+}
+
+/** "29 Md. max Nm": decimal comma or point, rounded to whole Nm. */
+export function readDrehmomentNm(cell: string): number | null {
+  const v = pgBtrim(cell);
+  return v === "" ? null : pgRoundedInteger(v.replace(/,/g, "."));
+}
+
+/** "52 Leergewicht von" and "52 Leergewicht bis": 0 counts as empty. */
+export function readLeergewichtKg(cell: string): number | null {
+  const v = pgBtrim(cell);
+  return v === "" || v === "0" ? null : pgInteger(v);
+}
+
 function cell(raw: Record<string, string>, header: string | null): string | undefined {
   if (header === null) return undefined;
   const v = raw[header]?.trim();
@@ -206,13 +311,26 @@ function cell(raw: Record<string, string>, header: string | null): string | unde
 export function toRecord(
   raw: Record<string, string>,
   mapping: ColumnMapping,
-  vmaxColumns: string[] = []
+  vmaxColumns: string[] = [],
+  onUnreadable?: (field: string, cell: string) => void
 ): TgRecord | null {
   const tgNr = cell(raw, mapping.tg_nr);
   if (!tgNr) return null;
   const vmaxValues = vmaxColumns
     .map((col) => parseIntOrNull(cell(raw, col)))
     .filter((v): v is number => v !== null);
+  // These readers get the cell as it stands in the file and trim it themselves.
+  const read = <T>(field: string, reader: (cell: string) => T | null): T | null => {
+    const header = mapping[field];
+    const value = header == null ? undefined : raw[header];
+    if (value === undefined) return null;
+    try {
+      return reader(value);
+    } catch {
+      onUnreadable?.(field, value);
+      return null;
+    }
+  };
   return {
     tg_nr: tgNr,
     variante: cell(raw, mapping.variante) ?? null,
@@ -229,7 +347,11 @@ export function toRecord(
     motor_typ: cell(raw, mapping.motor_typ) ?? null,
     vmax_kmh: vmaxValues.length > 0 ? Math.max(...vmaxValues) : null,
     tg_erteilt: parseDateOrNull(cell(raw, mapping.tg_erteilt)),
-    raw,
+    anzahl_tueren: read("anzahl_tueren", readAnzahlTueren),
+    anzahl_plaetze: read("anzahl_plaetze", readAnzahlPlaetze),
+    drehmoment_nm: read("drehmoment_nm", readDrehmomentNm),
+    leergewicht_von_kg: read("leergewicht_von_kg", readLeergewichtKg),
+    leergewicht_bis_kg: read("leergewicht_bis_kg", readLeergewichtKg),
   };
 }
 
@@ -239,11 +361,13 @@ export interface ParseResult {
   vmaxColumns: string[];
   rowCount: number;
   skipped: number;
+  /** Cells a number column couldn't read (stored as null), per field: count and up to 3 examples. */
+  unreadable: Record<string, { count: number; examples: string[] }>;
 }
 
 /**
  * The real export contains unnamed columns (and could repeat names); make
- * every header unique so no cell is lost when building the raw jsonb object.
+ * every header unique so each cell can be looked up by its header.
  */
 export function uniquifyHeaders(headers: string[]): string[] {
   const seen = new Set<string>();
@@ -269,6 +393,12 @@ export async function parseTargaStream(
   let vmaxColumns: string[] = [];
   let rowCount = 0;
   let skipped = 0;
+  const unreadable: ParseResult["unreadable"] = {};
+  const noteUnreadable = (field: string, value: string) => {
+    const entry = (unreadable[field] ??= { count: 0, examples: [] });
+    entry.count++;
+    if (entry.examples.length < 3) entry.examples.push(value);
+  };
 
   const handleLine = async (line: string) => {
     if (line === "") return;
@@ -284,7 +414,7 @@ export async function parseTargaStream(
     for (let i = 0; i < headers.length; i++) {
       raw[headers[i]] = cells[i] ?? "";
     }
-    const record = toRecord(raw, mapping as ColumnMapping, vmaxColumns);
+    const record = toRecord(raw, mapping as ColumnMapping, vmaxColumns, noteUnreadable);
     if (record) {
       rowCount++;
       await onRecord(record);
@@ -309,5 +439,5 @@ export async function parseTargaStream(
   if (headers === null || mapping === null) {
     throw new Error("TARGA file is empty: no header row found");
   }
-  return { headers, mapping, vmaxColumns, rowCount, skipped };
+  return { headers, mapping, vmaxColumns, rowCount, skipped, unreadable };
 }

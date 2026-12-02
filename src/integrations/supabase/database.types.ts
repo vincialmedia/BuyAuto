@@ -1604,6 +1604,9 @@ export type Database = {
       }
       tg_vehicle_types: {
         Row: {
+          anzahl_plaetze: number | null
+          anzahl_tueren: string | null
+          drehmoment_nm: number | null
           fahrzeugart: string | null
           getriebe: string | null
           hubraum_ccm: number | null
@@ -1611,11 +1614,12 @@ export type Database = {
           ingested_at: string | null
           karosserieform: string | null
           karosserieform_code: string | null
+          leergewicht_bis_kg: number | null
+          leergewicht_von_kg: number | null
           leistung_kw: number | null
           marke: string | null
           motor_marke: string | null
           motor_typ: string | null
-          raw: Json
           source_updated_at: string | null
           tg_erteilt: string | null
           tg_nr: string
@@ -1625,6 +1629,9 @@ export type Database = {
           vmax_kmh: number | null
         }
         Insert: {
+          anzahl_plaetze?: number | null
+          anzahl_tueren?: string | null
+          drehmoment_nm?: number | null
           fahrzeugart?: string | null
           getriebe?: string | null
           hubraum_ccm?: number | null
@@ -1632,11 +1639,12 @@ export type Database = {
           ingested_at?: string | null
           karosserieform?: string | null
           karosserieform_code?: string | null
+          leergewicht_bis_kg?: number | null
+          leergewicht_von_kg?: number | null
           leistung_kw?: number | null
           marke?: string | null
           motor_marke?: string | null
           motor_typ?: string | null
-          raw: Json
           source_updated_at?: string | null
           tg_erteilt?: string | null
           tg_nr: string
@@ -1646,6 +1654,9 @@ export type Database = {
           vmax_kmh?: number | null
         }
         Update: {
+          anzahl_plaetze?: number | null
+          anzahl_tueren?: string | null
+          drehmoment_nm?: number | null
           fahrzeugart?: string | null
           getriebe?: string | null
           hubraum_ccm?: number | null
@@ -1653,11 +1664,12 @@ export type Database = {
           ingested_at?: string | null
           karosserieform?: string | null
           karosserieform_code?: string | null
+          leergewicht_bis_kg?: number | null
+          leergewicht_von_kg?: number | null
           leistung_kw?: number | null
           marke?: string | null
           motor_marke?: string | null
           motor_typ?: string | null
-          raw?: Json
           source_updated_at?: string | null
           tg_erteilt?: string | null
           tg_nr?: string
