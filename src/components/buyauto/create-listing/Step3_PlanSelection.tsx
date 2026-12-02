@@ -133,16 +133,6 @@ export default function Step3_PlanSelection() {
       return;
     }
 
-    if (!(data as any).id) {
-      toast({
-        title: "Fehler",
-        description:
-          "Listing-ID nicht gefunden. Bitte gehe zurück zum ersten Schritt und versuche es erneut.",
-        variant: "destructive",
-      });
-      return;
-    }
-
     setIsLoading(true);
 
     try {

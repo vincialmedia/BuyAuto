@@ -15,9 +15,8 @@ import {
   listingRowVersion,
   restoredFromDraftAndRow,
   rowAlignment,
-  rowOwnState,
   toWizardPatchFromListing,
-  type RowOwnState,
+  withRowOwnState,
 } from "./listingRowPatch";
 import { useAuth } from "@/contexts/AuthContext";
 import { checkOwnedListingExists, getListingByIdForOwner, type ListingUpdatePayload } from "@/services/createListingService";
@@ -151,8 +150,17 @@ const RECHNER_SEED_PARAMS = [
 ];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// A linked listing row confirmed gone: its id and the version recorded for it.
-const WITHOUT_ROW = { id: undefined, listing_row_version: undefined, listing_row_fields: undefined } as const;
+// A linked listing row confirmed gone: its id, the version recorded for it,
+// and its own state (status, payment, the plan it was paid on). The work goes
+// on as a new listing, which starts unpaid.
+const WITHOUT_ROW = {
+  id: undefined,
+  listing_row_version: undefined,
+  listing_row_fields: undefined,
+  status: undefined,
+  payment_status: undefined,
+  original_price_plan: undefined,
+} as const;
 
 /**
  * Wizard data for a listing started from the Rechner, or null for any other
@@ -784,10 +792,12 @@ export default function ListingWizard() {
           return linked.gone ? { ...draftData, ...WITHOUT_ROW } : draftData;
         };
 
-        // A later run that read back this page's own draft: only the linked
-        // row comes in, and only if it changed since this page last matched it
-        // (a «Weiter» on another device, an admin), as a changed row wins in
-        // any restore. A row confirmed gone drops its id.
+        // A later run that restores no draft (it read back this page's own
+        // draft, or the draft is gone): only the linked row comes in, and only
+        // if it changed since this page last matched it (a «Weiter» on another
+        // device, an admin), as a changed row wins in any restore. A row
+        // confirmed gone drops its id. An unchanged row still brings its own
+        // state, as in «Bearbeiten» (paid or set back to draft elsewhere).
         const refreshLinkedListing = async () => {
           const linked = await readLinkedListing(dataRef.current.id);
           if (linked.gone) {
@@ -795,13 +805,26 @@ export default function ListingWizard() {
             return;
           }
           const listing = linked.listing;
-          if (!listing || listingRowVersion(listing) === dataRef.current.listing_row_version) return;
+          if (!listing) return;
+          if (listingRowVersion(listing) === dataRef.current.listing_row_version) {
+            setData((prev) => withRowOwnState(prev, listing));
+            return;
+          }
           const fromRow = {
             ...toWizardPatchFromListing(listing, { ...createEmptyListingData(), ...dataRef.current } as ListingData),
             ...rowAlignment(listing),
           };
           setData((prev) => ({ ...prev, ...fromRow }));
           showRestored(fromRow);
+        };
+
+        // The same for a garage page, which takes only the row's own state
+        // (its fresh load never merges the row): published elsewhere, Step 5
+        // says so instead of publishing it again.
+        const refreshRowOfPage = async () => {
+          if (!isGarage) return refreshLinkedListing();
+          const linked = await readLinkedListing(dataRef.current.id);
+          if (linked.listing) setData((prev) => withRowOwnState(prev, linked.listing));
         };
 
         if (!user) {
@@ -856,7 +879,7 @@ export default function ListingWizard() {
           // versions are known per tab, and an earlier wizard in this tab may
           // have seen the draft this one couldn't load.
           if (draft && laterRun && draft.id === draftIdRef.current && isKnownDraftVersion(draft)) {
-            if (!isGarage) await refreshLinkedListing();
+            await refreshRowOfPage();
             setIsLoadingFromQuery(false);
             return;
           }
@@ -888,6 +911,10 @@ export default function ListingWizard() {
               showRestored(restored);
             }
             rememberDraftVersion(draft);
+          } else if (laterRun) {
+            // The draft is gone: the listing's drafts are deleted when it is
+            // submitted or published, here or on another device.
+            await refreshRowOfPage();
           }
           setIsLoadingFromQuery(false);
           return;
@@ -917,13 +944,7 @@ export default function ListingWizard() {
             // The status and the payment can change elsewhere without a seller
             // field (archived or set back to draft in the dashboard, published
             // on another device), and Step 5 decides on them.
-            setData((prev) => {
-              const own = rowOwnState(listing, prev);
-              const page = prev as ListingData & RowOwnState;
-              return page.status === own.status && page.payment_status === own.payment_status
-                ? prev
-                : ({ ...prev, ...own } as ListingData);
-            });
+            setData((prev) => withRowOwnState(prev, listing));
           }
           setIsLoadingFromQuery(false);
           return;
