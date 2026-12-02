@@ -163,7 +163,7 @@ export default function Header() {
                 </Link>
                 <HeaderDropdownSeparator />
                 <Link href="/leasinguebernahme" className={headerDropdownItemClass}>
-                  Leasingübernahme – Ratgeber
+                  So funktioniert eine Übernahme
                 </Link>
               </HeaderDropdown>
               
@@ -325,7 +325,7 @@ export default function Header() {
                 className="block px-4 py-2 text-neutral-600 hover:text-red-500 hover:bg-neutral-50 rounded-lg transition-colors"
                 onClick={() => setIsMenuOpen(false)}
               >
-                Leasingübernahme – Ratgeber
+                So funktioniert eine Übernahme
               </Link>
 
               <div className="border-t border-neutral-100 my-2"></div>

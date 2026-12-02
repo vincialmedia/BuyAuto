@@ -285,9 +285,6 @@ export default function LeasingUebernahmePage({ stats, availableBrands }: Leasin
           {/* 1. Answer first */}
           <header>
             <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-neutral-900">{H1}</h1>
-            <h2 id="bedeutung" className="mt-6 scroll-mt-24 text-2xl font-bold tracking-tight text-neutral-900">
-              Was bedeutet Leasingübernahme?
-            </h2>
             <p className="mt-3 text-lg">
               Bei einer Leasingübernahme übernimmst du einen laufenden Leasingvertrag mit der Monatsrate, der
               Restlaufzeit und dem Kilometerlimit, die darin stehen. Die Leasinggesellschaft muss der Übertragung
