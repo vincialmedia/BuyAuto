@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useWizard } from "./ListingWizard";
+import { listingRowVersion } from "./listingRowPatch";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Check, Star } from "lucide-react";
@@ -835,9 +836,13 @@ export default function Step5_PreviewAndPay() {
         const saved = await createOrUpdateListing(payload, user);
         if (saved?.id) {
           listingIdToUse = saved.id;
-          if (saved.id !== data.id) {
-            updateData({ id: saved.id } as any);
-          }
+          // The row as saved now (a checkout left unpaid keeps the draft): a
+          // draft restored later keeps newer work only while the row is
+          // still this version.
+          updateData({
+            ...(saved.id !== data.id ? { id: saved.id } : {}),
+            listing_row_version: listingRowVersion(saved),
+          } as any);
           // Link the draft to the listing it just spawned, so the delete
           // trigger and the reminder's skip guard can both find it even if the
           // cleanup below never runs.

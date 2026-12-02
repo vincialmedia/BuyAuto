@@ -15,6 +15,12 @@ import {
 } from "../src/components/buyauto/create-listing/wizardResume";
 import { joinModelAndVariant, vehicleStepTitleFields } from "../src/components/buyauto/create-listing/step1/vehicleTitle";
 import { cleanPurchasePriceChf } from "../src/components/buyauto/create-listing/step2/directPurchaseFinancingSchema";
+import {
+  listingRowVersion,
+  restoredFromDraftAndRow,
+  sellerFieldsDiffer,
+  toWizardPatchFromListing,
+} from "../src/components/buyauto/create-listing/listingRowPatch";
 import type { ListingData } from "../src/lib/buyauto/types";
 
 type Draft = Partial<ListingData> & { [key: string]: unknown };
@@ -255,5 +261,91 @@ assert.equal(
   "Audi A4 | MFK"
 );
 assert.equal(joinModelAndVariant("AMG G 63", "G 63 4MATIC"), "AMG G 63 4MATIC");
+
+// A draft restored with its listing row. The row holds the last «Weiter»; the
+// draft knows the row version it was saved against.
+const row = {
+  id: "row-1",
+  status: "draft",
+  payment_status: null,
+  deal_type: "direct_purchase",
+  financing_type: "cash",
+  leasing_offer: { enabled: false, lease_takeover_offer: { enabled: true, price_per_month_chf: 450, remaining_months: 24 } },
+  brand: "Audi",
+  model: "A4",
+  mileage_km: 47000,
+  purchase_price_chf: null,
+  price_per_month_chf: 450,
+  remaining_months: 24,
+  price_plan: "standard",
+  images: [] as string[],
+  updated_at: "2026-03-01T10:00:00.000Z",
+};
+const v1 = listingRowVersion(row);
+// The version follows the seller fields only, not status, payment or timestamps.
+assert.equal(listingRowVersion({ ...row }), v1);
+assert.equal(listingRowVersion({ ...row, status: "archived", payment_status: "paid", updated_at: "2026-04-01T00:00:00.000Z" }), v1);
+for (const change of [{ mileage_km: 48000 }, { images: ["https://img.test/a.jpg"] }, { price_plan: "extended" }, { description: "Neu" }]) {
+  assert.notEqual(listingRowVersion({ ...row, ...change }), v1, JSON.stringify(change));
+}
+// The seller's later work, autosaved without «Weiter»: takeover off with a
+// Kaufpreis, another plan, two photos, km corrected. Saved as JSON.
+const work = JSON.parse(
+  JSON.stringify({
+    ...createEmptyListingData(),
+    id: "row-1",
+    status: "draft",
+    deal_type: "direct_purchase",
+    financing_type: "cash",
+    leasing_offer: null,
+    brand: "Audi",
+    model: "A4",
+    km: 48000,
+    purchase_price_chf: 25000,
+    price_per_month_chf: undefined,
+    price_plan: "extended",
+    plan_choice_v2: true,
+    images: ["https://img.test/p1.jpg", "https://img.test/p2.jpg"],
+    furthest_step: 5,
+    listing_row_version: v1,
+  })
+) as Draft;
+const restoreWith = (draft: Draft, listing: Record<string, unknown> = row) => {
+  const prev = { ...createEmptyListingData(), ...draft } as ListingData;
+  return { ...prev, ...restoredFromDraftAndRow({ draft, listing, prev }) } as Draft;
+};
+// The row is still the version the draft was saved against: the draft's work comes back.
+const current = restoreWith(work);
+assert.deepEqual(current.images, work.images);
+assert.deepEqual([current.km, current.purchase_price_chf, current.leasing_offer, current.price_plan], [48000, 25000, null, "extended"]);
+assert.equal(current.price_per_month_chf, undefined); // cleared in the draft, not the row's 450
+assert.deepEqual([current.id, current.status, current.original_price_plan, current.listing_row_version], ["row-1", "draft", "standard", v1]);
+// Lifecycle updates (archive sweep, payment state) don't change the version.
+assert.deepEqual(restoreWith(work, { ...row, status: "archived", updated_at: "2026-04-01T00:00:00.000Z" }).images, work.images);
+assert.equal(restoreWith(work, { ...row, payment_status: "paid" }).payment_status, "paid");
+// Anyone changed the row since (another device's «Weiter», «Bearbeiten», an admin): the row wins, as before.
+const edited = { ...row, description: "Telefonnummer entfernt", mileage_km: 47500 };
+const stale = restoreWith(work, edited);
+assert.deepEqual([stale.km, stale.description, stale.price_plan], [47500, "Telefonnummer entfernt", "standard"]);
+assert.deepEqual(stale.images, []);
+assert.equal(stale.listing_row_version, listingRowVersion(edited));
+assert.deepEqual(stale, restoreWith({ ...work, listing_row_version: "other" }, edited));
+// Drafts saved before the version existed: the row wins, as before.
+const undated = restoreWith({ ...work, listing_row_version: undefined });
+assert.deepEqual([undated.km, undated.price_plan, undated.images], [47000, "standard", []]);
+const prevUndated = { ...createEmptyListingData(), ...work, listing_row_version: undefined } as ListingData;
+assert.deepEqual(undated, { ...prevUndated, ...toWizardPatchFromListing(row, prevUndated), listing_row_version: v1 });
+// Step 1's «Weiter» on the row: row and draft both written with km 48000 and the new version.
+const rowAfterStep1 = { ...row, mileage_km: 48000 };
+const step1Draft = { ...work, km: 48000, listing_row_version: listingRowVersion(rowAfterStep1) } as Draft;
+assert.equal(restoreWith(step1Draft, rowAfterStep1).km, 48000);
+// What the row patch derives stays: a Rechner listing without a donation choice keeps its free path.
+const rechnerRow = { ...row, created_via: "rechner" };
+const rechner = restoreWith({ ...work, donation_enabled: true, listing_row_version: listingRowVersion(rechnerRow) }, rechnerRow);
+assert.deepEqual([rechner.created_via, rechner.donation_enabled, rechner.donation_choice_v2], ["rechner", false, true]);
+// sellerFieldsDiffer: only seller fields count, empty and missing alike.
+assert.equal(sellerFieldsDiffer({ km: 48000, description: "" }, { km: 48000 }), false);
+assert.equal(sellerFieldsDiffer({ km: 48000 }, { km: 47000 }), true);
+assert.equal(sellerFieldsDiffer({ furthest_step: 2 }, { furthest_step: 5 }), false);
 
 console.log("test-wizard-resume: all checks passed");

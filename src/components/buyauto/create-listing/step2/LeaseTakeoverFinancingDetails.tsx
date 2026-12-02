@@ -26,6 +26,7 @@ import {
   type LeaseTakeoverFinancingForm,
 } from "./leaseTakeoverFinancingTypes";
 import { LeaseTakeoverFinancingDetailsForm } from "./LeaseTakeoverFinancingDetailsForm";
+import { listingRowVersion } from "../listingRowPatch";
 
 function getErrorDetailsForToast(error: unknown): string | null {
   if (!error) return null;
@@ -412,6 +413,9 @@ export function LeaseTakeoverFinancingDetails() {
       const financingPatchWithId: Partial<typeof data> = {
         ...financingPatch,
         id: nextListingId,
+        // The row as saved now: a draft restored later keeps newer work only
+        // while the row is still this version.
+        ...(saved ? { listing_row_version: listingRowVersion(saved) } : {}),
       };
 
       updateData(financingPatchWithId);

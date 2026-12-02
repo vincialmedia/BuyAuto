@@ -181,6 +181,13 @@ export interface ListingData {
    * Never persisted to the listing row.
    */
   furthest_step?: number;
+  /**
+   * Wizard-only: the version of the listing row (listingRowVersion) the data
+   * was last aligned with, by a restore or a save to the row. A restored draft
+   * keeps its newer seller fields only while the row still has this version.
+   * Never persisted to the listing row.
+   */
+  listing_row_version?: string;
 
   donation_enabled?: boolean;
   donation_amount_chf?: number;

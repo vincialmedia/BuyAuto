@@ -19,6 +19,7 @@ import type { DealType, FinancingType, ListingData } from "@/lib/buyauto/types";
 import { tgDecodeUrl } from "@/lib/buyauto/listingContract";
 import { vehicleStepDefaults, vehicleStepSchema } from "./vehicleStepSchema";
 import { vehicleStepTitleFields } from "./vehicleTitle";
+import { listingRowVersion } from "../listingRowPatch";
 
 type VinDecodeResponse = {
   vin: string;
@@ -600,7 +601,9 @@ export function Step1Form() {
 
       const nextFinancingType: FinancingType | null = nextDealType === "lease_takeover" ? null : ((data as any).financing_type ?? "cash");
 
-      updateData({
+      // What «Weiter» puts into the wizard data; the draft written after a save
+      // to the row below gets the same, not the row's field names.
+      const stepPatch = {
         id: isGarageDraftFlow ? undefined : (data as any).id,
         ...values,
         vin: normalizedVin.length > 0 ? normalizedVin : null,
@@ -633,7 +636,8 @@ export function Step1Form() {
         drivetrain: values.drivetrain,
         first_registration: values.first_registration ?? null,
         description: values.description || "",
-      } as any);
+      };
+      updateData(stepPatch as any);
 
       if (!user) {
         // Guest: wizard state is updated above and mirrored to localStorage by
@@ -781,12 +785,16 @@ export function Step1Form() {
       };
 
       const result = await createOrUpdateListing(payload, user);
+      // The row as saved now: a draft restored later keeps newer work only
+      // while the row is still this version.
+      const rowVersion = result ? { listing_row_version: listingRowVersion(result) } : {};
 
       updateData({
         ...payload,
         id: result.id,
         vin: normalizedVin.length > 0 ? normalizedVin : null,
         tg_nr: savedTgNr,
+        ...rowVersion,
       } as any);
 
       toast({
@@ -796,7 +804,11 @@ export function Step1Form() {
 
       if (draftId) {
         try {
-          await updateListingDraft({ user, draftId, data: { ...(data as any), ...payload, vin: normalizedVin.length > 0 ? normalizedVin : null, tg_nr: savedTgNr } });
+          await updateListingDraft({
+            user,
+            draftId,
+            data: { ...(data as any), ...stepPatch, id: result.id, ...rowVersion },
+          });
         } catch {
           setIsSubmitting(false);
           return;

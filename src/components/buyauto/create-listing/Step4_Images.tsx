@@ -9,6 +9,7 @@ import { Reorder } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { uploadListingImages } from "@/services/storageService";
 import { useWizard } from "./ListingWizard";
+import { listingRowVersion } from "./listingRowPatch";
 import { useToast } from '@/hooks/use-toast';
 import { createOrUpdateListing } from '@/services/createListingService';
 import { uploadOptimizedImage } from "@/services/storageService";
@@ -190,7 +191,7 @@ export function Step4_Images() {
 
         await persistDraft(nextDraftData);
       } else {
-        await createOrUpdateListing(
+        const saved = await createOrUpdateListing(
           {
             id: data.id,
             images: data.images,
@@ -199,6 +200,9 @@ export function Step4_Images() {
           },
           user
         );
+        // The row as saved now: a draft restored later keeps newer work only
+        // while the row is still this version.
+        if (saved) updateData({ listing_row_version: listingRowVersion(saved) });
       }
 
       toast({
