@@ -318,11 +318,25 @@ export function DirectPurchaseFinancingDetails() {
       "lease_takeover_pickup_canton_code",
     ] as any);
 
-    setValue("lease_takeover_price_per_month_chf", 0, { shouldValidate: false });
-    setValue("lease_takeover_remaining_months", 0, { shouldValidate: false });
-    setValue("lease_takeover_deposit_chf", 0, { shouldValidate: false });
-    setValue("lease_takeover_remaining_km", 0, { shouldValidate: false });
-    setValue("lease_takeover_pickup_canton_code", "", { shouldValidate: false });
+    // Only fields not reset yet: setValue notifies the form's watchers even for
+    // an unchanged value, the sync above then writes the data again, and that
+    // re-runs this effect (it depends on data) every 250 ms, which keeps the
+    // autosave from ever running while this step is open.
+    if (getValues("lease_takeover_price_per_month_chf") !== 0) {
+      setValue("lease_takeover_price_per_month_chf", 0, { shouldValidate: false });
+    }
+    if (getValues("lease_takeover_remaining_months") !== 0) {
+      setValue("lease_takeover_remaining_months", 0, { shouldValidate: false });
+    }
+    if (getValues("lease_takeover_deposit_chf") !== 0) {
+      setValue("lease_takeover_deposit_chf", 0, { shouldValidate: false });
+    }
+    if (getValues("lease_takeover_remaining_km") !== 0) {
+      setValue("lease_takeover_remaining_km", 0, { shouldValidate: false });
+    }
+    if (getValues("lease_takeover_pickup_canton_code") !== "") {
+      setValue("lease_takeover_pickup_canton_code", "", { shouldValidate: false });
+    }
     if (getValues("lease_takeover_contract_end_date")) {
       setValue("lease_takeover_contract_end_date", "", { shouldValidate: false });
     }

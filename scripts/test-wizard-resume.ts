@@ -14,6 +14,11 @@ import {
   storedFurthestStep,
 } from "../src/components/buyauto/create-listing/wizardResume";
 import { joinModelAndVariant, vehicleStepTitleFields } from "../src/components/buyauto/create-listing/step1/vehicleTitle";
+import {
+  isDraftNewerThanRow,
+  restoredListingPatch,
+  toWizardPatchFromListing,
+} from "../src/components/buyauto/create-listing/listingRowPatch";
 import { cleanPurchasePriceChf } from "../src/components/buyauto/create-listing/step2/directPurchaseFinancingSchema";
 import type { ListingData } from "../src/lib/buyauto/types";
 
@@ -255,5 +260,82 @@ assert.equal(
   "Audi A4 | MFK"
 );
 assert.equal(joinModelAndVariant("AMG G 63", "G 63 4MATIC"), "AMG G 63 4MATIC");
+
+// A draft restored with its listing row: the row holds the last «Weiter», the
+// draft is autosaved after every change.
+assert.equal(isDraftNewerThanRow("2026-03-01T10:05:00.000Z", "2026-03-01T10:00:00.000Z"), true);
+assert.equal(isDraftNewerThanRow("2026-03-01T10:00:00.000Z", "2026-03-01T10:00:00.000Z"), false);
+assert.equal(isDraftNewerThanRow("2026-03-01T09:00:00.000Z", "2026-03-01T10:00:00.000Z"), false);
+for (const [a, b] of [[undefined, "2026-03-01T10:00:00.000Z"], ["2026-03-01T10:05:00.000Z", null], ["not a date", "2026-03-01T10:00:00.000Z"]]) {
+  assert.equal(isDraftNewerThanRow(a, b), false, `${a} vs ${b}`);
+}
+const rowTakeover = { enabled: true, price_per_month_chf: 450, remaining_months: 24, deposit_chf: 0, pickup_canton_code: "ZH" };
+const row = {
+  id: "row-1",
+  status: "pending",
+  payment_status: "paid",
+  deal_type: "direct_purchase",
+  financing_type: "cash",
+  leasing_offer: { enabled: false, lease_takeover_offer: rowTakeover },
+  brand: "Audi",
+  model: "A4",
+  mileage_km: 47000,
+  purchase_price_chf: null,
+  price_per_month_chf: 450,
+  remaining_months: 24,
+  price_plan: "standard",
+  images: [] as string[],
+  updated_at: "2026-03-01T10:00:00.000Z",
+};
+// The seller's later work, autosaved without «Weiter»: takeover off and a
+// Kaufpreis, another plan, two photos, km corrected.
+const draftWork: Draft = {
+  id: "row-1",
+  status: "draft",
+  payment_status: null,
+  deal_type: "direct_purchase",
+  financing_type: "cash",
+  leasing_offer: null,
+  brand: "Audi",
+  model: "A4",
+  km: 48000,
+  purchase_price_chf: 25000,
+  price_per_month_chf: undefined,
+  price_plan: "extended",
+  plan_choice_v2: true,
+  premium: false,
+  images: ["https://img.test/p1.jpg", "https://img.test/p2.jpg"],
+  furthest_step: 5,
+};
+const restoreWith = (draftUpdatedAt: unknown, listing: Record<string, unknown> = row, draft: Draft = draftWork) => {
+  const prev = { ...createEmptyListingData(), ...draft } as ListingData;
+  return { ...prev, ...restoredListingPatch({ draft, draftUpdatedAt, listing, prev }) } as Draft;
+};
+// Saved drafts are JSON: the monthly price the Direktkauf cleared is simply missing.
+const savedDraft = JSON.parse(JSON.stringify(draftWork)) as Draft;
+assert.equal("price_per_month_chf" in savedDraft, false);
+const newer = restoreWith("2026-03-01T10:05:00.000Z", row, savedDraft);
+assert.deepEqual(newer.images, draftWork.images);
+assert.equal(newer.km, 48000);
+assert.equal(newer.purchase_price_chf, 25000);
+assert.equal(newer.leasing_offer, null);
+assert.equal(newer.price_per_month_chf, undefined); // stays cleared, not the row's 450
+assert.equal(newer.price_plan, "extended");
+// A key the wizard doesn't start with says nothing when missing: the row's value stays.
+assert.equal(restoreWith("2026-03-01T10:05:00.000Z", { ...row, title: "Audi A4 | MFK" }, savedDraft).title, "Audi A4 | MFK");
+// The row's own state always comes from the row.
+assert.deepEqual([newer.id, newer.status, newer.payment_status, newer.original_price_plan], ["row-1", "pending", "paid", "standard"]);
+// An older draft, or one without a usable date, gives way to the row as before.
+for (const stamp of ["2026-03-01T09:55:00.000Z", undefined]) {
+  const older = restoreWith(stamp);
+  assert.deepEqual(older.images, []);
+  assert.equal(older.km, 47000);
+  assert.equal(older.price_plan, "standard");
+  assert.deepEqual(older.leasing_offer, row.leasing_offer);
+  assert.deepEqual(older, { ...createEmptyListingData(), ...draftWork, ...toWizardPatchFromListing(row, { ...createEmptyListingData(), ...draftWork } as ListingData) });
+}
+// What the row patch derives stays: a Rechner listing without a donation choice keeps its free path.
+const rechner = restoreWith("2026-03-01T10:05:00.000Z", { ...row, created_via: "rechner", payment_status: null }, { ...draftWork, donation_enabled: true, donation_choice_v2: undefined });
+assert.deepEqual([rechner.created_via, rechner.donation_enabled, rechner.donation_choice_v2], ["rechner", false, true]);
 
 console.log("test-wizard-resume: all checks passed");

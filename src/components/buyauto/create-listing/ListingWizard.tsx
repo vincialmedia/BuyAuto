@@ -9,7 +9,8 @@ import { useToast } from "@/hooks/use-toast";
 import ProgressBar from "./ProgressBar";
 import Step1_VehicleData from "./Step1_VehicleData";
 import Step2_LeasingDetails from "./Step2_LeasingDetails";
-import type { DealType, ListingData } from "@/lib/buyauto/types";
+import type { ListingData } from "@/lib/buyauto/types";
+import { restoredListingPatch, toWizardPatchFromListing } from "./listingRowPatch";
 import { useAuth } from "@/contexts/AuthContext";
 import { checkOwnedListingExists, getListingByIdForOwner, type ListingUpdatePayload } from "@/services/createListingService";
 import { createListingDraft, getListingDraftById, getMyListingDrafts, updateListingDraft } from "@/services/listingDraftService";
@@ -218,98 +219,6 @@ const withRechnerFreeChoices = (d: Partial<ListingData>): Partial<ListingData> =
 });
 
 
-const toWizardPatchFromListing = (listing: any, prev: ListingData): Partial<ListingData> => {
-  const dealType: DealType = (listing?.deal_type ?? prev.deal_type ?? "direct_purchase") as DealType;
-
-  const financingType =
-    dealType === "direct_purchase"
-      ? ((listing?.financing_type ?? prev.financing_type ?? "cash") as any)
-      : null;
-
-  const leasingOffer = dealType === "direct_purchase" ? (listing?.leasing_offer ?? null) : null;
-
-  const toNumberOrNull = (value: unknown): number | null => {
-    const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
-    return Number.isFinite(n) ? n : null;
-  };
-
-  return {
-    id: listing?.id ?? prev.id,
-    deal_type: dealType,
-    financing_type: financingType,
-    leasing_offer: leasingOffer,
-
-    brand: listing?.brand ?? prev.brand,
-    model: listing?.model ?? prev.model,
-    year: toNumberOrNull(listing?.year) ?? prev.year,
-    km: toNumberOrNull(listing?.mileage_km) ?? prev.km,
-    remaining_km: listing?.remaining_km ?? (prev as any)?.remaining_km,
-
-    purchase_price_chf:
-      toNumberOrNull(listing?.purchase_price_chf) ??
-      (typeof (prev as any)?.purchase_price_chf === "number" ? (prev as any).purchase_price_chf : null),
-
-    fuel: listing?.fuel ?? prev.fuel,
-    gearbox: listing?.gearbox ?? prev.gearbox,
-    body: listing?.body ?? prev.body,
-    description: listing?.description ?? prev.description,
-
-    price_per_month_chf: toNumberOrNull(listing?.price_per_month_chf) ?? prev.price_per_month_chf,
-    remaining_months: toNumberOrNull(listing?.remaining_months) ?? prev.remaining_months,
-    deposit_chf: toNumberOrNull(listing?.deposit_chf) ?? prev.deposit_chf,
-    contract_end_date:
-      typeof listing?.contract_end_date === "string"
-        ? listing.contract_end_date
-        : typeof (prev as any)?.contract_end_date === "string"
-          ? (prev as any).contract_end_date
-          : null,
-
-    location: listing?.location ?? prev.location,
-    canton_code: listing?.canton_code ?? (prev as any)?.canton_code,
-    title: listing?.title ?? (prev as any)?.title,
-    title_suffix: (listing as any)?.title_suffix ?? (prev as any)?.title_suffix ?? null,
-
-    price_plan: (listing?.price_plan ?? prev.price_plan) as any,
-    // listings.price_plan is only ever written by Step 3's submit (it has no
-    // DB default), so a non-null value is a genuine user choice — mark it as
-    // such so Step 3 doesn't replace it with the Verlängert default.
-    ...(listing?.price_plan ? { plan_choice_v2: true } : {}),
-    // Edit-mode anchors: the server row's plan and payment state, kept
-    // separately from price_plan (which the user may change in Step 3). Step 5
-    // compares against original_price_plan to decide between «Änderungen
-    // speichern» (no expiry change) and the paid plan-change flow.
-    original_price_plan: (listing?.price_plan ?? (prev as any)?.original_price_plan ?? null) as any,
-    payment_status: (listing?.payment_status ?? (prev as any)?.payment_status ?? null) as any,
-    // A Rechner listing reopened via «Bearbeiten» before payment keeps its
-    // free path: the row stores no donation choice, so Step 3 would otherwise
-    // preselect CHF 1 again. A choice already in the wizard (draft) wins.
-    ...(listing?.created_via === "rechner" &&
-    listing?.payment_status !== "paid" &&
-    (prev as any)?.donation_choice_v2 !== true
-      ? { created_via: "rechner" as const, donation_enabled: false, donation_choice_v2: true }
-      : listing?.created_via === "rechner"
-        ? { created_via: "rechner" as const }
-        : {}),
-    // The row's premium is server state, not the seller's boost choice: the
-    // premium-authority trigger keeps it false until the webhook grants it, so
-    // taking it here would wipe the boost choice saved in the wizard draft.
-    premium: typeof prev.premium === "boolean" ? prev.premium : Boolean(listing?.premium),
-
-    images: Array.isArray(listing?.images) ? (listing.images as string[]) : prev.images,
-    cover_image_index: toNumberOrNull(listing?.cover_image_index) ?? prev.cover_image_index,
-
-    status: listing?.status ?? (prev as any)?.status,
-
-    vin: listing?.vin ?? (prev as any)?.vin,
-    tg_nr: (listing as any)?.tg_nr ?? (prev as any)?.tg_nr,
-    make_id: listing?.make_id ?? (prev as any)?.make_id,
-    model_id: listing?.model_id ?? (prev as any)?.model_id,
-    variant_id: listing?.variant_id ?? (prev as any)?.variant_id,
-    power_hp: toNumberOrNull(listing?.power_hp) ?? (prev as any)?.power_hp,
-    drivetrain: listing?.drivetrain ?? (prev as any)?.drivetrain,
-    first_registration: listing?.first_registration ?? (prev as any)?.first_registration,
-  };
-};
 
 // blob: preview URLs stored in a draft die with the tab that minted them. Try
 // to rebuild each one from the IndexedDB-persisted guest photos (fresh object
@@ -561,15 +470,14 @@ export default function ListingWizard() {
   // reached, as long as every step before it still passes its check.
   const furthestStep = useMemo(() => computeResumeStep(data, { isGarage }), [data, isGarage]);
 
-  // Set by any input in the open step. A step keeps its input in its own form
-  // until «Weiter», so a forward jump would drop it.
-  const stepEditedRef = useRef(false);
-  // The open step's draft snapshot from the moment the seller first touched
-  // it (pointer or key): null while untouched, "unknown" if it couldn't be
-  // read then. Plan cards, switches and pickers change values without an
-  // input event; comparing with this snapshot catches them. Not compared with
-  // the saved data: a step shows some values differently from how «Weiter»
-  // saves them (an empty price as 0, say).
+  // A step keeps its input in its own form until «Weiter», so a forward jump
+  // would drop a change. This is the open step's draft snapshot (what «Weiter»
+  // would save) from the moment the seller first touched it, by pointer, key
+  // or click: null while untouched, "unknown" if it couldn't be read then or
+  // input arrived before any touch (autofill). A forward jump compares the
+  // snapshot with it, which also catches plan cards, switches and pickers that
+  // fire no input event. Not compared with the saved data: a step shows some
+  // values differently from how «Weiter» saves them (an empty price as 0).
   const stepBaselineRef = useRef<Partial<ListingData> | "unknown" | null>(null);
 
   const jumpToStep = useCallback(
@@ -581,11 +489,15 @@ export default function ListingWizard() {
       }
       if (step > furthestStep) return;
       const baseline = stepBaselineRef.current;
-      let unsaved = stepEditedRef.current || baseline === "unknown";
-      if (!unsaved && baseline && baseline !== "unknown") {
+      let unsaved = false;
+      if (baseline !== null) {
         try {
           const live = (await Promise.resolve(draftSnapshotterRef.current?.() ?? {})) ?? {};
-          unsaved = hasUnsavedStepInput(live, baseline, DERIVED_STEP_KEYS);
+          // An empty snapshot: the step keeps nothing of its own (Step 4 puts
+          // photos straight into the data).
+          unsaved =
+            Object.keys(live).length > 0 &&
+            (baseline === "unknown" || hasUnsavedStepInput(live, baseline, DERIVED_STEP_KEYS));
         } catch {
           unsaved = true;
         }
@@ -661,7 +573,6 @@ export default function ListingWizard() {
 
   // A new step starts untouched; the photo note ends after Step 4.
   useEffect(() => {
-    stepEditedRef.current = false;
     stepBaselineRef.current = null;
     if (currentStep > 4) setLostGuestPhotos(false);
   }, [currentStep]);
@@ -809,9 +720,15 @@ export default function ListingWizard() {
                 try {
                   const listing = await getListingByIdForOwner(draftListingId, user);
                   if (listing) {
-                    setData((prev) => ({ ...prev, ...toWizardPatchFromListing(listing, prev) }));
+                    // The row holds what the last «Weiter» saved; a draft saved
+                    // after it holds newer work, which the seller gets back.
+                    const draftUpdatedAt = draft.updated_at;
+                    setData((prev) => ({
+                      ...prev,
+                      ...restoredListingPatch({ draft: hydrated, draftUpdatedAt, listing, prev }),
+                    }));
                     const base = { ...createEmptyListingData(), ...hydrated } as ListingData;
-                    restored = { ...base, ...toWizardPatchFromListing(listing, base) };
+                    restored = { ...base, ...restoredListingPatch({ draft: hydrated, draftUpdatedAt, listing, prev: base }) };
                   } else {
                     // The linked listing may be gone for good (e.g. hard-deleted
                     // by the draft sweep). Only when its absence is confirmed —
@@ -1136,28 +1053,35 @@ export default function ListingWizard() {
   useEffect(() => {
     const el = stepsContainerRef.current;
     if (!el) return;
-    const markEdited = () => {
-      stepEditedRef.current = true;
-    };
-    // Capture phase: runs before the pointer or key changes anything.
+    // Capture phase on this container: runs before the touched control's own
+    // handlers (React handles clicks at the root, after this) change anything.
     const captureBaseline = () => {
       if (stepBaselineRef.current !== null) return;
       try {
         const snapshot = draftSnapshotterRef.current?.() ?? {};
-        stepBaselineRef.current = snapshot instanceof Promise ? "unknown" : snapshot;
+        if (snapshot instanceof Promise) {
+          stepBaselineRef.current = "unknown";
+          return;
+        }
+        // Still empty while the step's code loads, and for a step without a
+        // snapshot (Step 4): the next touch tries again.
+        if (Object.keys(snapshot).length > 0) stepBaselineRef.current = snapshot;
       } catch {
         stepBaselineRef.current = "unknown";
       }
     };
-    el.addEventListener("input", markEdited, true);
-    el.addEventListener("change", markEdited, true);
-    el.addEventListener("pointerdown", captureBaseline, true);
-    el.addEventListener("keydown", captureBaseline, true);
+    // Input before any touch (autofill, dictation): what was there before is unknown.
+    const inputBeforeTouch = () => {
+      if (stepBaselineRef.current === null) stepBaselineRef.current = "unknown";
+    };
+    const touchEvents = ["pointerdown", "mousedown", "touchstart", "keydown", "click"] as const;
+    for (const type of touchEvents) el.addEventListener(type, captureBaseline, { capture: true, passive: true });
+    el.addEventListener("input", inputBeforeTouch, true);
+    el.addEventListener("change", inputBeforeTouch, true);
     return () => {
-      el.removeEventListener("input", markEdited, true);
-      el.removeEventListener("change", markEdited, true);
-      el.removeEventListener("pointerdown", captureBaseline, true);
-      el.removeEventListener("keydown", captureBaseline, true);
+      for (const type of touchEvents) el.removeEventListener(type, captureBaseline, { capture: true });
+      el.removeEventListener("input", inputBeforeTouch, true);
+      el.removeEventListener("change", inputBeforeTouch, true);
     };
   }, []);
   useEffect(() => {

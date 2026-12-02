@@ -17,7 +17,7 @@ import { ORGANIZATION_JSON_LD, ORGANIZATION_REF, absoluteSiteUrl } from "@/lib/b
 // UI. Loading them post-hydration keeps sonner + radix-toast (~12 KB gz) out
 // of the critical bundle. @/hooks/use-toast keeps toasts fired before its
 // Toaster mounts; sonner's Toaster only shows toasts fired after it has
-// loaded, so feedback right after a page load goes through use-toast.
+// mounted (/auth/confirm waits for it).
 const Toaster = dynamic(
   () => import("@/components/ui/sonner").then((m) => m.Toaster),
   { ssr: false },

@@ -3,7 +3,7 @@ import Head from "next/head";
 import { useRouter } from "next/router";
 import type { User } from "@supabase/supabase-js";
 import { isAuthApiError } from "@supabase/supabase-js";
-import { toast } from "@/hooks/use-toast";
+import { toast } from "sonner";
 import { Loader2, MailCheck } from "lucide-react";
 import AuthLayout from "@/components/buyauto/auth/AuthLayout";
 import { Button } from "@/components/ui/button";
@@ -49,6 +49,20 @@ const TOKEN_HASH_RE = /^[A-Za-z0-9_-]{8,256}$/;
 
 type Link = { tokenHash: string | null; type: EmailLinkType | null; target: string };
 type View = "verifying" | "switch-back" | "retry";
+
+/**
+ * A toast through sonner once its Toaster is there: _app loads it after
+ * hydration, and it shows only toasts fired after it has mounted (it then
+ * subscribes in an effect). Waits a few seconds at most.
+ */
+async function toastOnceToasterIsReady(message: string): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (!document.querySelector('section[aria-label^="Notifications"]') && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  toast.info(message);
+}
 
 /**
  * The link's query, read once: from the inline script, else (the script did
@@ -129,13 +143,12 @@ export default function AuthConfirmPage() {
         // Used up: never sent again, also not by «Nochmals versuchen».
         link.tokenHash = null;
         // The link signs in its own account, replacing one this browser was
-        // signed in with: say so instead of switching silently. Through
-        // use-toast, which keeps a toast fired before its Toaster has loaded.
+        // signed in with: say so instead of switching silently, on the page
+        // the link leads to (sonner stacks it with that page's own toasts).
         const previous = before.session?.user;
-        if (previous && user && previous.id !== user.id && user.email) {
-          toast({ title: `Du bist jetzt als ${user.email} angemeldet.` });
-        }
+        const switchedTo = previous && user && previous.id !== user.id && user.email ? user.email : null;
         await finish(link, user ?? null);
+        if (switchedTo) void toastOnceToasterIsReady(`Du bist jetzt als ${switchedTo} angemeldet.`);
         return;
       } catch (error) {
         if (!isRejectedLink(error)) {

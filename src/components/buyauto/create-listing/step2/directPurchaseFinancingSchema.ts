@@ -120,14 +120,21 @@ export function completeLeasingOffer(values: Partial<DirectPurchaseFinancingForm
  * The cash and takeover keys are the same as before.
  */
 export function wizardFinancingPatch(values: Partial<DirectPurchaseFinancingForm>, leaseTakeoverOffer: Record<string, unknown> | undefined) {
+  // A Direktkauf has no monthly price of its own; «Weiter» clears it too. A
+  // value left from a Leasingübernahme row would make Step 5 publish one.
   if (values.leasing_enabled) {
     const typed = Object.fromEntries(
       Object.entries(leasingOfferInputFromValues(values, values.leasing_confirmed === true)).filter(([, v]) => v !== undefined)
     );
     const offer = completeLeasingOffer(values) ?? { enabled: true, ...typed };
-    return { financing_type: "leasing", leasing_offer: { ...offer, lease_takeover_offer: leaseTakeoverOffer } };
+    return {
+      financing_type: "leasing",
+      leasing_offer: { ...offer, lease_takeover_offer: leaseTakeoverOffer },
+      price_per_month_chf: undefined,
+    };
   }
   return {
+    price_per_month_chf: undefined,
     financing_type: "cash",
     leasing_offer: leaseTakeoverOffer
       ? {
