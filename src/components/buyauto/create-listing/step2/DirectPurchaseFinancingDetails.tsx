@@ -23,7 +23,7 @@ import { contractEndDateForListingWrite, normalizeContractEndDate } from "@/lib/
 import type { LeasingOffer } from "@/lib/buyauto/types";
 
 import { LeaseTakeoverOfferSection, type LeaseTakeoverOfferFormValues } from "./LeaseTakeoverOfferSection";
-import { rowAlignmentAfterSave } from "../listingRowPatch";
+import { planChangesThroughPayment, rowAlignmentAfterSave } from "../listingRowPatch";
 import { GarageLeasingOfferSection, type GarageLeasingOfferFormValues } from "./GarageLeasingOfferSection";
 import {
   toNumberOrUndefined,
@@ -490,7 +490,9 @@ export function DirectPurchaseFinancingDetails() {
         // plan_choice_v2 marker). Writing the scaffold default here made
         // resumed drafts skip the Verlängert default in Step 3, because
         // toWizardPatchFromListing treats any stored plan as a real choice.
-        price_plan: (data as any).plan_choice_v2 ? data.price_plan : undefined,
+        // Never for a paid listing: only the payment changes its plan
+        // (planChangesThroughPayment).
+        price_plan: (data as any).plan_choice_v2 && !planChangesThroughPayment(data) ? data.price_plan : undefined,
         // premium is a paid entitlement and is never written from the client —
         // see ListingUpdatePayload in createListingService.
         images: data.images,
