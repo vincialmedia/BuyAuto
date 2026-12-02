@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { format } from "date-fns";
@@ -177,18 +177,35 @@ export function LeaseTakeoverFinancingDetails() {
   const watchedDeposit = watch("deposit_chf");
   const watchedRemainingKm = watch("remaining_km");
 
+  // What this form last wrote into the wizard data (the 250 ms sync below), and
+  // whether the seller has edited it at all.
+  const lastWrittenRef = useRef<Record<string, unknown> | null>(null);
+  const editedRef = useRef(false);
+  if (isDirty) editedRef.current = true;
+
   useEffect(() => {
     if (isDirty) return;
 
-    reset(
-      {
-        price_per_month_chf: toFiniteNumber((data as any)?.price_per_month_chf, 0),
-        remaining_months: toFiniteNumber((data as any)?.remaining_months, 12),
-        deposit_chf: toFiniteNumber((data as any)?.deposit_chf, 0),
-        remaining_km: toFiniteNumber((data as any)?.remaining_km, 0),
-      },
-      { keepDirty: false, keepTouched: false }
-    );
+    const fromData = {
+      price_per_month_chf: toFiniteNumber((data as any)?.price_per_month_chf, 0),
+      remaining_months: toFiniteNumber((data as any)?.remaining_months, 12),
+      deposit_chf: toFiniteNumber((data as any)?.deposit_chf, 0),
+      remaining_km: toFiniteNumber((data as any)?.remaining_km, 0),
+    };
+    // Data that only holds this form's own last write is not news: the form is
+    // ahead of it (a value typed back to where it started is no longer
+    // "dirty"), and resetting would put the earlier value back on screen.
+    const written = lastWrittenRef.current;
+    if (
+      written &&
+      (Object.keys(fromData) as Array<keyof typeof fromData>).every(
+        (key) => toFiniteNumber(written[key], Number.NaN) === fromData[key]
+      )
+    ) {
+      return;
+    }
+
+    reset(fromData, { keepDirty: false, keepTouched: false });
   }, [data, draftId, isDirty, reset]);
 
   useEffect(() => {
@@ -229,22 +246,35 @@ export function LeaseTakeoverFinancingDetails() {
     updateData({ contract_end_date: null } as any);
   }, [contractEndDate, dateMonths, updateData, watchedRemainingMonths]);
 
+  // The effects below read the wizard data through this ref instead of
+  // depending on it: they write the data, and with it in their dependencies
+  // every write started the next one (a loop that also kept the autosave from
+  // ever running while this step was open).
+  const latestRef = useRef({ data, contractEndDate, dateMonths, isDirty });
+  latestRef.current = { data, contractEndDate, dateMonths, isDirty };
+
   useEffect(() => {
     const t = setTimeout(() => {
-      if (!isDirty) return;
+      // Also once a value has been typed back to where it started (the form
+      // is no longer "dirty" then, but the data still holds the edit).
+      if (!isDirty && !editedRef.current) return;
 
+      const existing = latestRef.current.data as any;
       const patch = normalizeWizardPatch({
         values: getValues(),
         contractEndDate,
         dateMonths,
-        existing: data as any,
+        existing,
       });
-
-      updateData(patch as any);
+      lastWrittenRef.current = patch;
+      const unchanged = Object.entries(patch).every(
+        ([key, value]) => JSON.stringify(value ?? null) === JSON.stringify(existing?.[key] ?? null)
+      );
+      if (!unchanged) updateData(patch as any);
     }, 250);
 
     return () => clearTimeout(t);
-  }, [contractEndDate, data, dateMonths, getValues, isDirty, updateData, watchedDeposit, watchedPricePerMonth, watchedRemainingKm, watchedRemainingMonths]);
+  }, [contractEndDate, dateMonths, getValues, isDirty, updateData, watchedDeposit, watchedPricePerMonth, watchedRemainingKm, watchedRemainingMonths]);
 
   useEffect(() => {
     registerDraftSnapshotter(() => {
@@ -262,18 +292,20 @@ export function LeaseTakeoverFinancingDetails() {
     };
   }, [contractEndDate, data, dateMonths, getValues, registerDraftSnapshotter]);
 
+  // On leaving the step: what the 250 ms sync may not have written yet.
   useEffect(() => {
     return () => {
-      if (!isDirty) return;
+      const latest = latestRef.current;
+      if (!latest.isDirty && !editedRef.current) return;
       const patch = normalizeWizardPatch({
         values: getValues(),
-        contractEndDate,
-        dateMonths,
-        existing: data as any,
+        contractEndDate: latest.contractEndDate,
+        dateMonths: latest.dateMonths,
+        existing: latest.data as any,
       });
       updateData(patch as any);
     };
-  }, [contractEndDate, data, dateMonths, getValues, isDirty, updateData]);
+  }, [getValues, updateData]);
 
   const onSubmit = async (formData: LeaseTakeoverFinancingForm) => {
     setSubmitAttempted(true);
