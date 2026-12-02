@@ -37,31 +37,37 @@ export function Step4_Images() {
   const [imageItems, setImageItems] = useState<ImageItem[]>(() =>
     images.map((url: string, index: number) => ({ id: `${index}-${Date.now()}`, url }))
   );
-  // The list as it stands now, also for an upload that ends after a change.
-  const imageItemsRef = useRef(imageItems);
-  imageItemsRef.current = imageItems;
+  // The photos, the Titelbild and the limit as they stand now, for an upload
+  // that ends after a change (a removal, a reorder, a new Titelbild, a restore).
+  const latestRef = useRef({ images, coverImageIndex, maxPhotos });
+  latestRef.current = { images, coverImageIndex, maxPhotos };
+  // Photos picked and still uploading: they count towards the limit.
+  const uploadingRef = useRef(0);
   const syncedItemsRef = useRef(0);
+
+  // The list for these photos: items already shown keep their id.
+  const itemsFor = useCallback((items: ImageItem[], urls: string[]): ImageItem[] => {
+    if (items.length === urls.length && items.every((item, index) => item.url === urls[index])) return items;
+    const shown = new Map(items.map((item) => [item.url, item]));
+    return urls.map((url) => {
+      const item = shown.get(url);
+      shown.delete(url);
+      return item ?? { id: `synced-${(syncedItemsRef.current += 1)}`, url };
+    });
+  }, []);
 
   // The photos can change while this step is open (a draft restored from
   // another device, the listing row read back on tab return). Show those, so
   // the next add, removal or reorder starts from them, not from the list the
-  // step was opened with. Items already shown keep their id.
+  // step was opened with.
   const imagesKey = JSON.stringify(images);
   useEffect(() => {
     const urls = JSON.parse(imagesKey) as string[];
-    setImageItems((items) => {
-      if (items.length === urls.length && items.every((item, index) => item.url === urls[index])) return items;
-      const shown = new Map(items.map((item) => [item.url, item]));
-      return urls.map((url) => {
-        const item = shown.get(url);
-        shown.delete(url);
-        return item ?? { id: `synced-${(syncedItemsRef.current += 1)}`, url };
-      });
-    });
-  }, [imagesKey]);
+    setImageItems((items) => itemsFor(items, urls));
+  }, [imagesKey, itemsFor]);
 
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
-    if ((imageItems.length + acceptedFiles.length) > maxPhotos) {
+    if ((imageItems.length + uploadingRef.current + acceptedFiles.length) > maxPhotos) {
       toast({
         title: "Limit erreicht",
         description: `Du kannst maximal ${maxPhotos} Bilder hochladen.`,
@@ -96,24 +102,34 @@ export function Step4_Images() {
       return;
     }
 
+    uploadingRef.current += acceptedFiles.length;
     setIsUploading(true);
     try {
       const newUrls = await uploadListingImages(acceptedFiles, user.id);
-      const newImageItems = newUrls.map((url, index) => ({ id: `${url}-${index}`, url }));
-      
-      const updatedItems = [...imageItemsRef.current, ...newImageItems];
-      setImageItems(updatedItems);
-      
-      const updatedUrls = updatedItems.map(item => item.url);
-      updateData({ 
-        images: updatedUrls, 
-        cover_image_index: coverImageIndex < updatedUrls.length ? coverImageIndex : 0 
+
+      // Added to the photos as they are now, with the Titelbild where it is
+      // now. A restore during the upload can leave less room than at the pick.
+      const latest = latestRef.current;
+      const added = newUrls.slice(0, Math.max(0, latest.maxPhotos - latest.images.length));
+      const updatedUrls = [...latest.images, ...added];
+      setImageItems((items) => itemsFor(items, updatedUrls));
+      updateData({
+        images: updatedUrls,
+        cover_image_index: latest.coverImageIndex < updatedUrls.length ? latest.coverImageIndex : 0,
       });
 
-      toast({
-        title: "Upload erfolgreich",
-        description: `${acceptedFiles.length} Bild(er) erfolgreich hochgeladen.`,
-      });
+      if (added.length < newUrls.length) {
+        toast({
+          title: "Limit erreicht",
+          description: `Du kannst maximal ${latest.maxPhotos} Bilder hochladen.`,
+          variant: "destructive",
+        });
+      } else {
+        toast({
+          title: "Upload erfolgreich",
+          description: `${acceptedFiles.length} Bild(er) erfolgreich hochgeladen.`,
+        });
+      }
     } catch (error) {
       console.error("Upload failed:", error);
       toast({
@@ -122,9 +138,10 @@ export function Step4_Images() {
         variant: "destructive",
       });
     } finally {
-      setIsUploading(false);
+      uploadingRef.current -= acceptedFiles.length;
+      setIsUploading(uploadingRef.current > 0);
     }
-  }, [user, imageItems, maxPhotos, updateData, coverImageIndex, toast, guestImageFiles, setGuestImageFiles]);
+  }, [user, imageItems, maxPhotos, updateData, coverImageIndex, toast, guestImageFiles, setGuestImageFiles, itemsFor]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,

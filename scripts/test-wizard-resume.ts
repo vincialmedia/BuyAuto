@@ -398,6 +398,32 @@ const step4Payload = { id: "row-1", images: photos, cover_image_index: 0, deal_t
 assert.deepEqual(rowAlignmentAfterSave({ known: knownTakeover, saved: dayElsewhere, payload: step4Payload }), knownTakeover);
 assert.deepEqual(rowAlignmentAfterSave({ known: knownTakeover, saved: { ...takeoverRow, images: photos }, payload: step4Payload }), rowAlignment({ ...takeoverRow, images: photos }));
 assert.deepEqual(rowAlignmentAfterSave({ known: knownDated, saved: { ...datedRow, contract_end_date: "2028-12-20" }, payload: { id: "row-1", remaining_months: 24 } }), knownDated);
+// Another device saved other months since, and this tab's save sends the
+// months it knew: the trigger dates the contract again, to the 1st of the
+// month of the save (Zurich) plus the months. That date is the save's own.
+const knownLastMonth = rowAlignment({ ...row, contract_end_date: "2028-11-01" }) as Draft;
+const ownRedate = { ...row, price_per_month_chf: 470, contract_end_date: "2028-12-01" };
+const monthsPayload = { id: "row-1", remaining_months: 24, price_per_month_chf: 470 };
+const inDecember = new Date("2026-12-02T10:00:00Z");
+assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: ownRedate, payload: monthsPayload, now: inDecember }), rowAlignment(ownRedate));
+// Not a date this save set: another month's anchor, a picked day, a save that sends no months.
+assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: ownRedate, payload: monthsPayload, now: new Date("2026-11-20T10:00:00Z") }), knownLastMonth);
+assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: { ...ownRedate, contract_end_date: "2028-12-20" }, payload: monthsPayload, now: inDecember }), knownLastMonth);
+const planElsewhereDated = { ...row, price_plan: "extended", contract_end_date: "2028-12-01" };
+assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: planElsewhereDated, payload: { id: "row-1", price_plan: "extended" }, now: inDecember }), knownLastMonth);
+// The month is Zurich's (00:30 on 1 December there), with an hour's slack for the clocks.
+assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: ownRedate, payload: monthsPayload, now: new Date("2026-11-30T23:30:00Z") }), rowAlignment(ownRedate));
+assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: ownRedate, payload: monthsPayload, now: new Date("2026-11-30T22:30:00Z") }), rowAlignment(ownRedate));
+assert.deepEqual(rowAlignmentAfterSave({ known: knownLastMonth, saved: ownRedate, payload: monthsPayload, now: new Date("2026-11-30T21:00:00Z") }), knownLastMonth);
+// The months can come from the takeover offer (a Direktkauf's), as a number or as text.
+const offerOnly = { ...row, remaining_months: null, leasing_offer: offer18 };
+const knownOffer = rowAlignment({ ...offerOnly, contract_end_date: "2028-05-01" }) as Draft;
+const offerOwnRedate = { ...offerOnly, contract_end_date: "2028-06-01" };
+assert.deepEqual(rowAlignmentAfterSave({ known: knownOffer, saved: offerOwnRedate, payload: { id: "row-1", leasing_offer: offer18 }, now: inDecember }), rowAlignment(offerOwnRedate));
+const offerText = { ...offer18, lease_takeover_offer: { ...offer18.lease_takeover_offer, remaining_months: "18" } };
+const knownOfferText = rowAlignment({ ...offerOnly, leasing_offer: offerText, contract_end_date: "2028-05-01" }) as Draft;
+const offerTextRedate = { ...offerOnly, leasing_offer: offerText, contract_end_date: "2028-06-01" };
+assert.deepEqual(rowAlignmentAfterSave({ known: knownOfferText, saved: offerTextRedate, payload: { id: "row-1", leasing_offer: offerText }, now: inDecember }), rowAlignment(offerTextRedate));
 // A row with months but no contract end yet (an older row) gets one on any save.
 const firstDated = { ...afterPlan, contract_end_date: "2028-03-01" };
 assert.deepEqual(rowAlignmentAfterSave({ known, saved: firstDated, payload: { id: "row-1", price_plan: "extended" } }), rowAlignment(firstDated));

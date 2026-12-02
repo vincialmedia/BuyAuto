@@ -233,6 +233,35 @@ const MOVED_BY_TRIGGERS: ReadonlyArray<{ field: string; whenChanged: readonly st
 ];
 
 /**
+ * The months the contract-end trigger reads (listing_stored_remaining_months):
+ * remaining_months, else the takeover offer's months when they are a plain
+ * number of up to four digits, rounded. Null when there are none.
+ */
+function storedRemainingMonths(source: unknown): number | null {
+  const record = (source ?? {}) as {
+    remaining_months?: unknown;
+    leasing_offer?: { lease_takeover_offer?: { remaining_months?: unknown } | null } | null;
+  };
+  if (typeof record.remaining_months === "number" && Number.isFinite(record.remaining_months)) return record.remaining_months;
+  const offerMonths = record.leasing_offer?.lease_takeover_offer?.remaining_months;
+  if (typeof offerMonths !== "number" && typeof offerMonths !== "string") return null;
+  const text = String(offerMonths);
+  return /^\s*\d{1,4}(\.\d+)?\s*$/.test(text) ? Math.round(Number(text)) : null;
+}
+
+/** The contract end the trigger sets in a save at `at`: the 1st of that month in Zurich plus the months (0 to 1200). */
+function triggerContractEnd(months: number, at: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit" }).formatToParts(at);
+  const year = Number(parts.find((part) => part.type === "year")?.value);
+  const month = Number(parts.find((part) => part.type === "month")?.value);
+  const total = year * 12 + month - 1 + Math.min(Math.max(0, months), 1200);
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}-01`;
+}
+
+// The device's clock and the database's can differ a little at the turn of a month.
+const CLOCK_SLACK_MS = 60 * 60 * 1000;
+
+/**
  * After a save to the row: the version this tab may now claim. A save writes
  * only some columns and gets the whole row back, which can hold another tab's
  * or device's newer values in the others. Only when every field it didn't
@@ -247,6 +276,8 @@ export function rowAlignmentAfterSave(params: {
   saved: unknown;
   /** As createOrUpdateListing writes it: effectiveListingPayload(payload). */
   payload: Record<string, unknown>;
+  /** When the save ran (tests); now by default. */
+  now?: Date;
 }): RowAlignment {
   const next = rowAlignment(params.saved);
   const knownFields = params.known.listing_row_fields;
@@ -263,6 +294,22 @@ export function rowAlignmentAfterSave(params: {
   const changed = (key: string) => written.has(key) && next.listing_row_fields?.[key] !== knownFields[key];
   for (const { field, whenChanged } of MOVED_BY_TRIGGERS) {
     if (knownFields[field] === empty || whenChanged.some(changed)) written.add(field);
+  }
+  // A save that sends months also dates the contract again when the row had
+  // other months before it (another device saved some since), even if they
+  // are the months this tab knew. That date is the 1st of the month of the
+  // save plus the months saved; a day picked on another device isn't.
+  if (!written.has("contract_end_date") && storedRemainingMonths(params.payload) !== null) {
+    const months = storedRemainingMonths(params.saved);
+    const end = (params.saved as { contract_end_date?: unknown } | null)?.contract_end_date;
+    const at = (params.now ?? new Date()).getTime();
+    if (
+      months !== null &&
+      typeof end === "string" &&
+      [at - CLOCK_SLACK_MS, at, at + CLOCK_SLACK_MS].some((time) => triggerContractEnd(months, new Date(time)) === end)
+    ) {
+      written.add("contract_end_date");
+    }
   }
   const othersAsKnown = SELLER_FIELDS.every(
     (key) => written.has(key) || next.listing_row_fields?.[key] === knownFields[key]

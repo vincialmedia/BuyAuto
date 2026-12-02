@@ -958,14 +958,28 @@ export default function ListingWizard() {
           // work gets its own draft and the older one stays in the dashboard's
           // list, instead of the two being mixed. A page that holds or closed a
           // draft (a publish removes ?draft=) never takes up another one.
+          // Except its own: this page restored the guest draft before the
+          // sign-in and another tab migrated it since (the server draft has the
+          // guest draft's key as its id). Then only that draft comes in.
+          const ownGuestDraftId =
+            laterRun && holdsDraftRef.current && draftIdRef.current === null && !draftClosedRef.current
+              ? guestDraftKeyRef.current
+              : null;
           const mayResume = () =>
             !laterRun ||
-            !(holdsDraftRef.current || draftIdRef.current !== null || draftClosedRef.current || workInProgress());
+            !(
+              (holdsDraftRef.current && !ownGuestDraftId) ||
+              draftIdRef.current !== null ||
+              draftClosedRef.current ||
+              workInProgress()
+            );
           if (!rechnerSeed && !rechnerSeededRef.current && mayResume()) {
             try {
               const drafts = await getMyListingDrafts({ user });
-              const resumable = drafts.find((d) =>
-                hasAnyUserInput({ ...createEmptyListingData(), ...(d.data as any) } as ListingData)
+              const resumable = drafts.find(
+                (d) =>
+                  (!ownGuestDraftId || d.id === ownGuestDraftId) &&
+                  hasAnyUserInput({ ...createEmptyListingData(), ...(d.data as any) } as ListingData)
               );
               const found = resumable
                 ? await (async () => {
