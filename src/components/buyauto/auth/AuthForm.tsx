@@ -14,7 +14,8 @@ import ResetPasswordForm from "./ResetPasswordForm";
 import UpdatePasswordForm from "./UpdatePasswordForm";
 import GoogleSignInButton from "./GoogleSignInButton";
 import { canOfferGoogleSignIn } from "@/lib/buyauto/googleSignIn";
-import authService from "@/services/authService";
+import authService, { isEmailNotConfirmed } from "@/services/authService";
+import ResendSignupLink from "./ResendSignupLink";
 import { authEmailRedirectUrl } from "@/lib/buyauto/authRedirect";
 import type { LoginFormData, RegisterFormData } from "@/lib/buyauto/schemas";
 
@@ -41,11 +42,14 @@ export default function AuthForm({
   const offerGoogleOnLogin = initialAccountType !== "garage";
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An address that signed up but isn't confirmed yet: offers a new link.
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
 
   const handleLogin = async (data: LoginFormData) => {
     try {
       setIsLoading(true);
       setError(null);
+      setUnconfirmedEmail(null);
       console.log("AuthForm: Starting login process");
       
       // Ensure data matches SignInData interface
@@ -74,8 +78,9 @@ export default function AuthForm({
         errorMessage = offerGoogleOnLogin && canOfferGoogleSignIn()
           ? "E-Mail oder Passwort ist falsch. Hast du dein Konto mit Google erstellt? Dann melde dich mit Google an."
           : "E-Mail oder Passwort ist falsch.";
-      } else if (error?.message?.includes("Email not confirmed")) {
+      } else if (isEmailNotConfirmed(error)) {
         errorMessage = "Bitte bestätige zuerst deine E-Mail-Adresse. Den Link findest du in unserer E-Mail.";
+        setUnconfirmedEmail(data.email);
       } else if (error?.message) {
         errorMessage = error.message;
       }
@@ -286,11 +291,19 @@ export default function AuthForm({
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
+        {error && unconfirmedEmail && (
+          <ResendSignupLink
+            email={unconfirmedEmail}
+            emailRedirectTo={returnPath ? authEmailRedirectUrl(returnPath) : undefined}
+            className="mb-4"
+          />
+        )}
         <Tabs
           value={currentView}
           onValueChange={(value) => {
             setCurrentView(value as AuthView);
             setError(null);
+            setUnconfirmedEmail(null);
           }}
           className="w-full"
         >

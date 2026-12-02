@@ -7,8 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { queueLoginEvent, setUser, track } from "@/lib/analytics";
-import authService from "@/services/authService";
+import authService, { isEmailNotConfirmed } from "@/services/authService";
 import GoogleSignInButton from "@/components/buyauto/auth/GoogleSignInButton";
+import ResendSignupLink from "@/components/buyauto/auth/ResendSignupLink";
 import { canOfferGoogleSignIn } from "@/lib/buyauto/googleSignIn";
 import { authEmailRedirectUrl } from "@/lib/buyauto/authRedirect";
 
@@ -37,13 +38,18 @@ export default function GuestAuthGate() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [confirmSent, setConfirmSent] = useState(false);
+  // True while the retries below run; the screen then says it goes on by itself.
+  const [retrying, setRetrying] = useState(false);
   // The password for the retries below; emptied once they stop.
   const pendingPasswordRef = useRef("");
 
   useEffect(() => {
     if (!confirmSent) return;
     const mail = email.trim();
-    if (!mail || !pendingPasswordRef.current) return;
+    if (!mail || !pendingPasswordRef.current) {
+      setRetrying(false);
+      return;
+    }
 
     const startedAt = Date.now();
     // The sign-up itself just counted as the last attempt.
@@ -59,6 +65,7 @@ export default function GuestAuthGate() {
 
     const stop = () => {
       stopped = true;
+      setRetrying(false);
       window.clearTimeout(timer);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -182,10 +189,19 @@ export default function GuestAuthGate() {
           // Email confirmation required — the draft is kept safe locally, and
           // this tab signs in by itself once the address is confirmed.
           pendingPasswordRef.current = password;
+          setRetrying(true);
           setConfirmSent(true);
         }
       }
     } catch (err: any) {
+      if (mode === "login" && isEmailNotConfirmed(err)) {
+        // Signed up earlier but not confirmed yet: the confirmation screen,
+        // which goes on by itself once confirmed and can send a new link.
+        pendingPasswordRef.current = password;
+        setRetrying(true);
+        setConfirmSent(true);
+        return;
+      }
       const raw = String(err?.message ?? "");
       const emailAlreadyExists = err?.code === "email_exists" || /already registered|user already/i.test(raw);
       const msg = /invalid login credentials/i.test(raw)
@@ -207,10 +223,34 @@ export default function GuestAuthGate() {
     return (
       <div className="mx-auto max-w-md rounded-3xl border border-neutral-200 bg-white p-6 sm:p-8 text-center shadow-sm">
         <h3 className="text-lg font-semibold text-neutral-900">Fast geschafft – bitte E-Mail bestätigen</h3>
-        <p className="mt-2 text-sm text-neutral-600">
-          Wir haben dir eine E-Mail an <span className="font-medium">{email.trim()}</span> geschickt. Tipp auf
-          den Link – danach geht es hier automatisch weiter. Lass diese Seite offen.
-        </p>
+        {retrying ? (
+          <p className="mt-2 text-sm text-neutral-600">
+            Wir haben dir eine E-Mail an <span className="font-medium">{email.trim()}</span> geschickt. Tipp auf
+            den Link – danach geht es hier automatisch weiter. Lass diese Seite offen.
+          </p>
+        ) : (
+          <>
+            <p className="mt-2 text-sm text-neutral-600">
+              Wir haben dir eine E-Mail an <span className="font-medium">{email.trim()}</span> geschickt. Schon
+              bestätigt? Dann melde dich hier an.
+            </p>
+            <Button
+              type="button"
+              className="mt-4"
+              onClick={() => {
+                setConfirmSent(false);
+                setMode("login");
+              }}
+            >
+              Anmelden
+            </Button>
+          </>
+        )}
+        <ResendSignupLink
+          email={email}
+          emailRedirectTo={authEmailRedirectUrl("/inserat-erstellen")}
+          className="mt-4"
+        />
       </div>
     );
   }

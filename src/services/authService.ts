@@ -55,9 +55,19 @@ interface SignUpData {
 /** Email link types /auth/confirm accepts (see EmailOtpType in @supabase/auth-js). */
 export type EmailLinkType = Extract<EmailOtpType, "email" | "signup" | "magiclink" | "recovery">;
 
-function isEmailNotConfirmed(error: unknown): boolean {
+export function isEmailNotConfirmed(error: unknown): boolean {
   const e = error as { code?: unknown; message?: unknown } | null;
   return e?.code === "email_not_confirmed" || /email not confirmed/i.test(String(e?.message ?? ""));
+}
+
+/** Supabase's answer to a confirmation email asked for within a minute of the last one. */
+export function isResendTooSoon(error: unknown): boolean {
+  const e = error as { status?: unknown; code?: unknown; message?: unknown } | null;
+  return (
+    e?.status === 429 ||
+    e?.code === "over_email_send_rate_limit" ||
+    /only request this after|rate limit/i.test(String(e?.message ?? ""))
+  );
 }
 
 const authService = {
@@ -152,6 +162,21 @@ const authService = {
     if (error) throw error;
     await syncServerSession(data.session);
     return data;
+  },
+
+  /**
+   * Sends the sign-up confirmation email again, for an address that signed up
+   * but hasn't confirmed yet (the link expired or got lost). The new link
+   * replaces the old one. Supabase sends one per address and minute at most;
+   * check isResendTooSoon() on the error.
+   */
+  async resendSignupLink({ email, emailRedirectTo }: { email: string; emailRedirectTo?: string }) {
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email: email.trim(),
+      ...(emailRedirectTo ? { options: { emailRedirectTo } } : {}),
+    });
+    if (error) throw error;
   },
 
   async signUp({ email, password, firstName, lastName, newsletterConsent, accountType, garageName, city, contactEmail, emailRedirectTo, signupSource }: SignUpData) {
