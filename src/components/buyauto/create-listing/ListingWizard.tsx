@@ -36,7 +36,7 @@ import {
 } from "@/lib/buyauto/guestImageStore";
 import { Check, ImageOff, Loader2, Save } from "lucide-react";
 import { GARAGE_MAX_PHOTOS } from "@/lib/buyauto/garagePlans";
-import { currentYearMax, isDrivetrainType, isGearboxType, YEAR_MIN } from "@/lib/buyauto/listingContract";
+import { currentYearMax, isDrivetrainType, isGearboxType, yearMinFor, type SellerType } from "@/lib/buyauto/listingContract";
 import { getEntryPage, toDealType, trackOncePerSession, track, type DealType as AnalyticsDealType } from "@/lib/analytics";
 import { GUEST_LISTING_DRAFT_KEY } from "@/lib/buyauto/guestListingDraft";
 import {
@@ -158,7 +158,7 @@ const WITHOUT_ROW = { id: undefined, listing_row_version: undefined, listing_row
  * Standard plan and "no donation" are stored as the seller's choices, so the
  * promised «Gratis» holds (Step 3 otherwise preselects Verlängert and CHF 1).
  */
-const readRechnerSeed = (query: ParsedUrlQuery): Partial<ListingData> | null => {
+const readRechnerSeed = (query: ParsedUrlQuery, sellerType: SellerType): Partial<ListingData> | null => {
   const param = (key: string) => {
     const value = query[key];
     return typeof value === "string" ? value.trim() : "";
@@ -192,9 +192,9 @@ const readRechnerSeed = (query: ParsedUrlQuery): Partial<ListingData> | null => 
   if (brand) seed.brand = brand;
   if (model) seed.model = model;
 
-  // The Rechner accepts 1980+, the listing form only YEAR_MIN+.
+  // The Rechner accepts 1980+, the listing form only the seller's floor onward (yearMinFor).
   const year = Number(param("year"));
-  if (Number.isInteger(year) && year >= YEAR_MIN && year <= currentYearMax()) seed.year = year;
+  if (Number.isInteger(year) && year >= yearMinFor(sellerType) && year <= currentYearMax()) seed.year = year;
   const km = Number(param("km"));
   if (Number.isInteger(km) && km > 0 && km <= 1_000_000) seed.km = km;
   const price = Number(param("price"));
@@ -516,7 +516,10 @@ export default function ListingWizard() {
 
   // How far the progress bar may jump forward: up to the furthest step
   // reached, as long as every step before it still passes its check.
-  const furthestStep = useMemo(() => computeResumeStep(data, { isGarage }), [data, isGarage]);
+  const furthestStep = useMemo(
+    () => computeResumeStep(data, { isGarage, isEditingExistingListing }),
+    [data, isGarage, isEditingExistingListing]
+  );
 
   // A step keeps its input in its own form until «Weiter», so a forward jump
   // would drop a change. This is the open step's draft snapshot (what «Weiter»
@@ -669,7 +672,8 @@ export default function ListingWizard() {
         let rechnerSeed: Partial<ListingData> | null = null;
         if (!rechnerSeedHandledRef.current) {
           rechnerSeedHandledRef.current = true;
-          const seed = readRechnerSeed(router.query);
+          // A seed never opens an edit, so the account decides the Baujahr floor.
+          const seed = readRechnerSeed(router.query, isGarage ? "garage" : "private");
           if (seed) {
             // Drop the link's params so a reload, the Stripe return URL or the
             // draft URL never carries them again (persistDraft keeps the query).

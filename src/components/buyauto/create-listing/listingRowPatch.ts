@@ -87,6 +87,9 @@ export const toWizardPatchFromListing = (listing: any, prev: ListingData): Parti
     cover_image_index: toNumberOrNull(listing?.cover_image_index) ?? prev.cover_image_index,
 
     status: listing?.status ?? (prev as any)?.status,
+    // The row's own seller type, read only (no listing payload carries it): the
+    // Baujahr rule of an edit follows it (wizardSellerType).
+    seller_type: listing?.seller_type ?? prev.seller_type ?? null,
 
     vin: listing?.vin ?? (prev as any)?.vin,
     tg_nr: (listing as any)?.tg_nr ?? (prev as any)?.tg_nr,
