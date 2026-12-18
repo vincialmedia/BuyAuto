@@ -29,6 +29,7 @@ import {
   CANTON_LABELS,
   TITLE_SUFFIX_MAX,
   YEAR_MIN,
+  baujahrOptions,
   isCantonCode,
   type CantonCode,
 } from "@/lib/buyauto/listingContract";
@@ -169,10 +170,7 @@ export function VehicleBasicsSection(props: VehicleBasicsSectionProps) {
   const cantonLabel = cantonCode && isCantonCode(cantonCode) ? CANTON_LABELS[cantonCode as CantonCode] : null;
 
   const currentYear = new Date().getFullYear();
-  const years = useMemo(
-    () => Array.from({ length: currentYear - yearMin + 1 }, (_, i) => currentYear - i),
-    [currentYear, yearMin]
-  );
+  const years = useMemo(() => baujahrOptions(yearMin, currentYear), [currentYear, yearMin]);
 
   useEffect(() => {
     const kmValue = watch("km");

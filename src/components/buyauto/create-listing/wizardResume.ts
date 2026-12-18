@@ -106,16 +106,17 @@ export interface WizardSellerOptions {
 
 /**
  * The seller type whose Baujahr rule (yearMinFor) the wizard applies. An
- * existing listing that is edited keeps its own seller_type, which is what
- * listings_year_check judges it by (a garage listing stays a garage listing).
- * Otherwise the account decides: a new listing of a garage account is saved
- * with seller_type 'garage'. Guests, private accounts and admins, and a
- * seller_type in the data of a listing that isn't being edited, get the
- * private rule.
+ * existing listing that is edited, once its row is loaded (data.id), keeps
+ * the row's seller_type: listings_year_check judges the row by it, and a
+ * garage listing stays a garage listing. Otherwise the account decides, as
+ * the database does for a new row: a garage account gets the garage rule;
+ * guests, private accounts and admins the private rule. A seller_type in the
+ * data outside such an edit (a draft, localStorage) is ignored.
  */
 export function wizardSellerType(data: Partial<ListingData>, options: WizardSellerOptions): SellerType {
   const rowSellerType = data.seller_type;
-  if (options.isEditingExistingListing && (rowSellerType === "garage" || rowSellerType === "private")) {
+  const editsLoadedRow = options.isEditingExistingListing === true && typeof data.id === "string" && data.id.length > 0;
+  if (editsLoadedRow && (rowSellerType === "garage" || rowSellerType === "private")) {
     return rowSellerType;
   }
   return options.isGarage ? "garage" : "private";

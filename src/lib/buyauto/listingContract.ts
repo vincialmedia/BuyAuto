@@ -112,6 +112,11 @@ export function yearMinFor(sellerType: string | null | undefined): number {
   return sellerType === "garage" ? YEAR_MIN_GARAGE : YEAR_MIN;
 }
 
+/** The Baujahr choices of the listing form, newest first: newestYear down to yearMin. */
+export function baujahrOptions(yearMin: number, newestYear: number): number[] {
+  return Array.from({ length: Math.max(0, newestYear - yearMin + 1) }, (_, i) => newestYear - i);
+}
+
 // ── Pricing plans ──
 export const PLAN_IDS = ["free30", "standard", "extended", "unlimited"] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
