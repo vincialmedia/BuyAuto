@@ -28,6 +28,8 @@ import {
   DRIVETRAIN_TYPES,
   CANTON_LABELS,
   TITLE_SUFFIX_MAX,
+  YEAR_MIN,
+  baujahrOptions,
   isCantonCode,
   type CantonCode,
 } from "@/lib/buyauto/listingContract";
@@ -137,6 +139,8 @@ export interface VehicleBasicsSectionProps {
 
   disableAllFields?: boolean;
   locationRequired?: boolean;
+  /** Oldest Baujahr offered: yearMinFor(seller type), YEAR_MIN by default. */
+  yearMin?: number;
 }
 
 export function VehicleBasicsSection(props: VehicleBasicsSectionProps) {
@@ -154,6 +158,7 @@ export function VehicleBasicsSection(props: VehicleBasicsSectionProps) {
     loadingVariants,
     disableAllFields = false,
     locationRequired = true,
+    yearMin = YEAR_MIN,
   } = props;
 
   const selectedMakeId = watch("make_id");
@@ -165,7 +170,7 @@ export function VehicleBasicsSection(props: VehicleBasicsSectionProps) {
   const cantonLabel = cantonCode && isCantonCode(cantonCode) ? CANTON_LABELS[cantonCode as CantonCode] : null;
 
   const currentYear = new Date().getFullYear();
-  const years = useMemo(() => Array.from({ length: currentYear - 1989 }, (_, i) => currentYear - i), [currentYear]);
+  const years = useMemo(() => baujahrOptions(yearMin, currentYear), [currentYear, yearMin]);
 
   useEffect(() => {
     const kmValue = watch("km");

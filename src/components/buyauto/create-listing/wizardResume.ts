@@ -1,6 +1,7 @@
 import type { ListingData } from "@/lib/buyauto/types";
+import type { SellerType } from "@/lib/buyauto/listingContract";
 import { imagesSchema, planSelectionSchema } from "@/lib/buyauto/schemas";
-import { vehicleStepDefaults, vehicleStepSchema } from "./step1/vehicleStepSchema";
+import { vehicleStepDefaults, vehicleStepSchemaFor } from "./step1/vehicleStepSchema";
 import { isDirectPurchaseStepComplete } from "./step2/directPurchaseFinancingSchema";
 import { leaseTakeoverFinancingSchema, leaseTakeoverFormDefaults } from "./step2/leaseTakeoverFinancingTypes";
 
@@ -11,8 +12,9 @@ import { leaseTakeoverFinancingSchema, leaseTakeoverFormDefaults } from "./step2
  * React and Supabase (scripts/test-wizard-resume.ts runs it).
  *
  * The checks per step:
- *   1 Fahrzeug   vehicleStepSchema on the form's starting values, plus what
- *                the submit adds: a location beyond blanks (except legacy
+ *   1 Fahrzeug   the form's schema for the seller (vehicleStepSchemaFor with
+ *                wizardSellerType) on its starting values, plus what the
+ *                submit adds: a location beyond blanks (except legacy
  *                takeovers), and brand, model and title, which the submit
  *                derives and Step 5 publishes.
  *   2 Angebot    the Step 2 form's schema (directPurchaseFinancingSchema, or
@@ -96,6 +98,30 @@ export const hasAnyUserInput = (data: ListingData) => {
   );
 };
 
+/** Who is listing: a garage account, and whether an existing listing (?edit=) is open. */
+export interface WizardSellerOptions {
+  isGarage: boolean;
+  isEditingExistingListing?: boolean;
+}
+
+/**
+ * The seller type whose Baujahr rule (yearMinFor) the wizard applies. An
+ * existing listing that is edited, once its row is loaded (data.id), keeps
+ * the row's seller_type: listings_year_check judges the row by it, and a
+ * garage listing stays a garage listing. Otherwise the account decides, as
+ * the database does for a new row: a garage account gets the garage rule;
+ * guests, private accounts and admins the private rule. A seller_type in the
+ * data outside such an edit (a draft, localStorage) is ignored.
+ */
+export function wizardSellerType(data: Partial<ListingData>, options: WizardSellerOptions): SellerType {
+  const rowSellerType = data.seller_type;
+  const editsLoadedRow = options.isEditingExistingListing === true && typeof data.id === "string" && data.id.length > 0;
+  if (editsLoadedRow && (rowSellerType === "garage" || rowSellerType === "private")) {
+    return rowSellerType;
+  }
+  return options.isGarage ? "garage" : "private";
+}
+
 /** The steps in order; garages skip the plan step. */
 export function wizardSteps(isGarage: boolean): WizardStep[] {
   return isGarage ? [1, 2, 4, 5] : [1, 2, 3, 4, 5];
@@ -112,8 +138,8 @@ const PUBLISHABLE_PLANS: ReadonlySet<string> = new Set(["standard", "extended", 
 
 const hasText = (value: unknown) => typeof value === "string" && value.trim().length > 0;
 
-function isVehicleStepComplete(data: Partial<ListingData>): boolean {
-  if (!vehicleStepSchema.safeParse(vehicleStepDefaults(data)).success) return false;
+function isVehicleStepComplete(data: Partial<ListingData>, sellerType: SellerType): boolean {
+  if (!vehicleStepSchemaFor(sellerType).safeParse(vehicleStepDefaults(data)).success) return false;
   if (data.deal_type !== "lease_takeover" && !hasText(data.location)) return false;
   return hasText(data.brand) && hasText(data.model) && hasText(data.title);
 }
@@ -146,10 +172,10 @@ function isPhotoStepComplete(data: Partial<ListingData>): boolean {
 }
 
 /** True when the seller could leave `step` with «Weiter» given this data. */
-export function isWizardStepComplete(step: WizardStep, data: Partial<ListingData>, options: { isGarage: boolean }): boolean {
+export function isWizardStepComplete(step: WizardStep, data: Partial<ListingData>, options: WizardSellerOptions): boolean {
   switch (step) {
     case 1:
-      return isVehicleStepComplete(data);
+      return isVehicleStepComplete(data, wizardSellerType(data, options));
     case 2:
       return isOfferStepComplete(data, options.isGarage);
     case 3:
@@ -166,7 +192,7 @@ export function isWizardStepComplete(step: WizardStep, data: Partial<ListingData
  * the draft; for a draft saved before that, the last step), unless an earlier
  * step fails its check. The first step that fails wins.
  */
-export function computeResumeStep(data: Partial<ListingData>, options: { isGarage: boolean }): WizardStep {
+export function computeResumeStep(data: Partial<ListingData>, options: WizardSellerOptions): WizardStep {
   const reached = storedFurthestStep(data) ?? 5;
   for (const step of wizardSteps(options.isGarage)) {
     if (step >= reached) return step;
@@ -182,7 +208,7 @@ export function computeResumeStep(data: Partial<ListingData>, options: { isGarag
  */
 export function resumeStepForRestore(
   data: Partial<ListingData>,
-  options: { isGarage: boolean; lostPhotos: number }
+  options: WizardSellerOptions & { lostPhotos: number }
 ): WizardStep {
   const step = computeResumeStep(data, options);
   return options.lostPhotos > 0 && step > 4 ? 4 : step;

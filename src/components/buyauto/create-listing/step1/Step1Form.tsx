@@ -16,10 +16,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { VehicleBasicsSection, type CanonicalOption, type VehicleStepFormValues } from "./VehicleBasicsSection";
 import type { DealType, FinancingType, ListingData } from "@/lib/buyauto/types";
-import { tgDecodeUrl } from "@/lib/buyauto/listingContract";
-import { vehicleStepDefaults, vehicleStepSchema } from "./vehicleStepSchema";
+import { tgDecodeUrl, yearMinFor } from "@/lib/buyauto/listingContract";
+import { vehicleStepDefaults, vehicleStepSchemaFor } from "./vehicleStepSchema";
 import { vehicleStepTitleFields } from "./vehicleTitle";
 import { rowAlignmentAfterSave } from "../listingRowPatch";
+import { wizardSellerType } from "../wizardResume";
 
 type VinDecodeResponse = {
   vin: string;
@@ -72,6 +73,10 @@ export function Step1Form() {
 
   const { data, updateData, nextStep, draftId, persistDraft, registerDraftSnapshotter, registerStepBusy } = useWizard();
 
+  // Baujahr from 1900 for a garage listing, from 1990 for every other seller
+  // (listings_year_check); the wizard's resume check applies the same rule.
+  const sellerType = wizardSellerType(data, { isGarage, isEditingExistingListing });
+
   const dealTypeFromWizard: DealType | null =
     (data as any)?.deal_type === "lease_takeover"
       ? "lease_takeover"
@@ -113,7 +118,7 @@ export function Step1Form() {
   const [pendingVariantId, setPendingVariantId] = useState<string | null>(null);
 
   const form = useForm<VehicleStepFormValues>({
-    resolver: zodResolver(vehicleStepSchema),
+    resolver: zodResolver(vehicleStepSchemaFor(sellerType)),
     // Shared with the wizard's resume check (vehicleStepSchema.ts).
     defaultValues: vehicleStepDefaults(data),
     mode: "onBlur",
@@ -960,6 +965,7 @@ export function Step1Form() {
           loadingVariants={loadingVariants}
           disableAllFields={fieldsDisabled}
           locationRequired={locationRequired}
+          yearMin={yearMinFor(sellerType)}
         />
 
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between pt-2">
