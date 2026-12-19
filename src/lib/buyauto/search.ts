@@ -48,3 +48,18 @@ export type SearchResult = {
   page: number;
   pageSize: number;
 };
+
+/**
+ * Years for the «Baujahr (ab)» filter, newest first: newestYear down to
+ * oldestYear, both included. A selected year outside that range (an old or
+ * hand-written link) is added in its place, so the select shows the filter
+ * that is applied instead of an empty field.
+ */
+export function yearFilterOptions(newestYear: number, oldestYear: number, selected?: number): number[] {
+  const years = Array.from({ length: Math.max(0, newestYear - oldestYear + 1) }, (_, i) => newestYear - i);
+  if (selected !== undefined && Number.isInteger(selected) && selected > 0 && !years.includes(selected)) {
+    years.push(selected);
+    years.sort((a, b) => b - a);
+  }
+  return years;
+}

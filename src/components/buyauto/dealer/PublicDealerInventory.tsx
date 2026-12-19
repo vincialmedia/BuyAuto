@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { SearchQuery, SearchResult } from "@/lib/buyauto/search";
+import { yearFilterOptions, type SearchQuery, type SearchResult } from "@/lib/buyauto/search";
+import { YEAR_MIN, currentYearMax } from "@/lib/buyauto/listingContract";
 import { searchDealerListings } from "@/services/listingsService";
 import { cn } from "@/lib/utils";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -26,10 +27,6 @@ function deriveSaleType(query: SearchQuery): SaleTypeOption {
   if (query.dealType === "lease_takeover") return "lease_takeover";
   if (query.financingType === "leasing") return "leasing";
   return "direct_purchase";
-}
-
-function getCurrentYear(): number {
-  return new Date().getFullYear();
 }
 
 function parseInitialSaleType(value: string | undefined): Partial<SearchQuery> {
@@ -85,8 +82,10 @@ export function PublicDealerInventory({ garageId, className, initialQuery, embed
   const isLeaseTakeover = saleType === "lease_takeover";
   const isDirectPurchase = saleType === "direct_purchase" || saleType === "leasing";
 
-  const currentYear = getCurrentYear();
-  const yearOptions = useMemo(() => Array.from({ length: currentYear - 1989 }, (_, i) => currentYear + 1 - i), [currentYear]);
+  const yearOptions = useMemo(
+    () => yearFilterOptions(currentYearMax(), YEAR_MIN, query.yearMin),
+    [query.yearMin]
+  );
 
   const monthlyPriceOptions = useMemo(() => Array.from({ length: 50 }, (_, i) => (i + 1) * 100), []);
   const purchasePriceOptions = useMemo(() => Array.from({ length: 60 }, (_, i) => (i + 1) * 5000), []);

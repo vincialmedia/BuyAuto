@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import type { SearchQuery } from "@/lib/buyauto/search";
+import { yearFilterOptions, type SearchQuery } from "@/lib/buyauto/search";
+import { YEAR_MIN, currentYearMax } from "@/lib/buyauto/listingContract";
 import { Filter, X, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getBrands, getModelsForBrand, getVariantsForBrandModel } from "@/services/listingsService";
@@ -69,8 +70,10 @@ export default function DynamicFilterBar({
 
   const formatChf = (value: number) => `CHF ${new Intl.NumberFormat("de-CH").format(value)}`;
 
-  const currentYear = new Date().getFullYear();
-  const yearOptions = Array.from({ length: currentYear - 1989 }, (_, i) => currentYear + 1 - i);
+  const yearOptions = useMemo(
+    () => yearFilterOptions(currentYearMax(), YEAR_MIN, searchQuery.yearMin),
+    [searchQuery.yearMin]
+  );
 
   const monthlyPriceOptions = useMemo(() => Array.from({ length: 50 }, (_, i) => (i + 1) * 100), []);
   const purchasePriceOptions = useMemo(() => Array.from({ length: 60 }, (_, i) => (i + 1) * 5000), []);
