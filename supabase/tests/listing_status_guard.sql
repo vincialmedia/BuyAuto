@@ -49,7 +49,8 @@ declare
   p1 uuid; p2 uuid; p3 uuid; p4 uuid; p5 uuid; p6 uuid; p7 uuid; p8 uuid; p10 uuid; p11 uuid; p12 uuid; p13 uuid; p14 uuid;
   g1 uuid; g2 uuid; g3 uuid; g4 uuid; g5 uuid; g6 uuid; g7 uuid; g8 uuid;
   h1 uuid; h2 uuid; h3 uuid;
-  c1 uuid; c2 uuid; c3 uuid; c4 uuid;
+  c1 uuid; c2 uuid; c3 uuid; c4 uuid; c5 uuid;
+  c6 uuid := gen_random_uuid();  -- inserted by the YG15 case itself
   d1 uuid; d2 uuid; d3 uuid; d4 uuid; d5 uuid; d6 uuid;
 
   v_ins text := $s$insert into public.listings (brand, model, title, year, mileage_km, fuel, gearbox, body,
@@ -63,6 +64,27 @@ declare
     purchase_price_chf, deal_type, financing_type, seller_type, user_id, created_by, status, location, canton_code)
     values ('Audi', 'Q3', 'Guard test', %s, 50000, 'Benzin', 'Automatik', 'SUV', 10000,
     'direct_purchase', 'cash', %L, %L, %L, %L, 'Zürich, ZH', 'ZH')$s$;
+  -- The same insert with a given id, so the case can check the status it ends in.
+  v_ins_id text := $s$insert into public.listings (id, brand, model, title, year, mileage_km, fuel, gearbox, body,
+    purchase_price_chf, deal_type, financing_type, seller_type, user_id, created_by, status, location, canton_code)
+    values (%L, 'Audi', 'Q3', 'Guard test', %s, 50000, 'Benzin', 'Automatik', 'SUV', 10000,
+    'direct_purchase', 'cash', %L, %L, %L, %L, 'Zürich, ZH', 'ZH')$s$;
+  -- «Freigeben» (adminService.approveListing): the same columns, then the row read
+  -- back, as .update(...).select().single() does. v_approve_premium adds what its
+  -- activatePremium option sends (no button passes that option today).
+  v_approve text := $s$do $a$ declare n integer; begin
+    with u as (update public.listings set status = 'published', moderation_note = null, archived_at = null,
+      draft_delete_at = null, archived_reason = null where id = %L returning id)
+    select count(*) into n from u;
+    if n <> 1 then raise exception 'approve_returned_%%_rows', n; end if;
+  end $a$$s$;
+  v_approve_premium text := $s$do $a$ declare n integer; begin
+    with u as (update public.listings set status = 'published', moderation_note = null, archived_at = null,
+      draft_delete_at = null, archived_reason = null, premium = true,
+      premium_until = now() + interval '30 days' where id = %L returning id)
+    select count(*) into n from u;
+    if n <> 1 then raise exception 'approve_returned_%%_rows', n; end if;
+  end $a$$s$;
 begin
   if v_apply <> '' then
     execute v_apply;
@@ -330,6 +352,7 @@ begin
   c2 := pg_temp.t_listing(u_gar3, 'garage', g_classic, 'draft', 1975);
   c3 := pg_temp.t_listing(u_gar3, 'private', null, 'draft');
   c4 := pg_temp.t_listing(u_gar3, 'garage', g_classic, 'pending', 1975);
+  c5 := pg_temp.t_listing(u_gar3, 'garage', g_classic, 'pending');
   d1 := pg_temp.t_listing(u_down, 'private', null, 'draft');
   d2 := pg_temp.t_listing(u_down, 'garage', g_down, 'draft', 1975);
   d3 := pg_temp.t_listing(u_down, 'garage', g_down, 'published');
@@ -356,7 +379,12 @@ begin
   perform pg_temp.t_case('YG11 garage edits the published 1975 listing', 'ok', u_gar3, 'authenticated', format('update public.listings set title = %L, updated_at = now() where id = %L', 'Guard test edit', c1), c1);
   perform pg_temp.t_case('YG12 garage turns its own private draft into a garage listing', 'ok=draft', u_gar3, 'authenticated', format('update public.listings set garage_id = %L, seller_type = %L where id = %L', g_classic, 'garage', c3), c3);
   perform pg_temp.t_case('YG13 viewer counts a view of the 1975 listing', 'ok', u_viewer, 'authenticated', format('select public.increment_listing_view(%L::uuid)', c1), c1);
-  perform pg_temp.t_case('YG14 admin publishes a pending 1975 garage listing', 'ok=published', u_admin, 'authenticated', format('update public.listings set status = %L where id = %L', 'published', c4), c4);
+  perform pg_temp.t_case('YG14 admin approves a pending 1975 garage listing («Freigeben»)', 'ok=published', u_admin, 'authenticated', format(v_approve, c4), c4);
+  -- One statement publishes a garage listing: auto_publish_garage_listings turns an
+  -- insert as pending into published. g_classic has 3 of 5 slots in use here.
+  perform pg_temp.t_case('YG15 garage inserts a listing as pending (published in the same statement)', 'ok=published', u_gar3, 'authenticated', format(v_ins_id, c6, 2018, 'garage', u_gar3, u_gar3, 'pending'), c6);
+  perform pg_temp.t_case('YG16 garage publishes its draft with a direct update', 'ok=published', u_gar3, 'authenticated', format('update public.listings set status = %L where id = %L', 'published', c3), c3);
+  perform pg_temp.t_case('YG17 admin approves a pending garage listing with approveListing''s premium option', 'ok=published', u_admin, 'authenticated', format(v_approve_premium, c5), c5);
 
   -- A private account cannot make a garage listing.
   perform pg_temp.t_case('R01 private insert as a garage listing', 'err', u_priv, 'authenticated', format(v_ins_sy, 2018, 'garage', u_priv, u_priv, 'draft'), null);
@@ -371,10 +399,12 @@ begin
   perform pg_temp.t_case('RD06 switched-to-private account edits its garage draft', 'ok=draft', u_down, 'authenticated', format('update public.listings set title = %L, updated_at = now() where id = %L', 'Guard test edit', d2), d2);
   perform pg_temp.t_case('RD07 switched-to-private account pauses its published garage listing', 'ok=paused', u_down, 'authenticated', format('select public.pause_listing(%L::uuid, 7)', d4), d4);
   perform pg_temp.t_case('RD08 switched-to-private account archives its garage draft', 'ok', u_down, 'authenticated', format('select public.archive_listing(%L::uuid)', d5), d5);
+  perform pg_temp.t_case('RD09 switched-to-private account inserts a garage listing as pending (auto-publish)', 'err', u_down, 'authenticated', format(v_ins_sy, 2018, 'garage', u_down, u_down, 'pending'), null);
+  perform pg_temp.t_case('RD10 switched-to-private account publishes its garage draft with a direct update', 'err', u_down, 'authenticated', format('update public.listings set status = %L where id = %L', 'published', d2), d2);
 
   -- Trusted callers are not judged.
   perform pg_temp.t_case('RS01 service role inserts a garage listing for a private account', 'ok', null, 'service_role', format(v_ins_sy, 2018, 'garage', u_priv, u_priv, 'draft'), null);
-  perform pg_temp.t_case('RA01 admin publishes the pending garage listing of a switched-to-private account', 'ok=published', u_admin, 'authenticated', format('update public.listings set status = %L where id = %L', 'published', d6), d6);
+  perform pg_temp.t_case('RA01 admin approves the pending garage listing of a switched-to-private account («Freigeben»)', 'ok=published', u_admin, 'authenticated', format(v_approve, d6), d6);
 
   -- Admin actions on a garage listing from the browser (details modal, all-listings
   -- table) and who can see which garage.
