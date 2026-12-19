@@ -3,6 +3,7 @@ import Head from "next/head";
 import { useEffect, useState } from "react";
 import { SEO } from "@/components/SEO";
 import { absoluteSiteUrl } from "@/lib/buyauto/entities";
+import { parseYearMinParam } from "@/lib/buyauto/search";
 import { supabase } from "@/integrations/supabase/client";
 import { getPublicGarageBySlug } from "@/services/garageService";
 import { EMBED_ROOT_ID, PublicDealerInventory } from "@/components/buyauto/dealer/PublicDealerInventory";
@@ -79,7 +80,7 @@ export const getServerSideProps: GetServerSideProps<PageProps> = async (ctx) => 
 
     const initialQuery: Record<string, string | number | boolean> = {};
     const saleType = parseString(ctx.query.saleType);
-    const yearMin = parseNumber(ctx.query.yearMin);
+    const yearMin = parseYearMinParam(ctx.query.yearMin);
     const priceMin = parseNumber(ctx.query.priceMin);
     const priceMax = parseNumber(ctx.query.priceMax);
     const monthsMax = parseNumber(ctx.query.monthsMax);
