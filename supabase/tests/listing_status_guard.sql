@@ -1,5 +1,11 @@
 -- Test of the listing status guard (trigger zz_guard_listing_status_transition,
--- migration 20261201064400_guard_listing_status_transitions.sql).
+-- migration 20261201064400_guard_listing_status_transitions.sql), the garage-account
+-- guard (trigger zz_guard_listing_garage_seller_role, migration
+-- 20261219061756_listings_garage_seller_requires_garage_account.sql), the admins'
+-- read access to garages (policy "Admins can view all garages", migration
+-- 20261219062649_garages_admins_can_view_all.sql, which admin actions on garage
+-- listings need) and the Baujahr rule (listings_year_check, migration
+-- 20261217115523: private from 1990, garage from 1900).
 --
 -- Runs every status change of the listing flow, the hourly sweep that ends pauses
 -- and every known way around the publish rules as real signed-in users (throwaway
@@ -10,10 +16,11 @@
 --
 -- Run the whole file as one statement (Supabase SQL editor or MCP execute_sql) and
 -- read the result from the error message "GUARD_TEST {...}". "fail": 0 means every
--- case behaved as expected. It tests the guard and the sweep that are installed; the
--- two marked lines let a pre-deploy dry run apply the migration text inside the same
--- transaction (v_apply) or run without the guard to show the old behaviour
--- (v_require_guard false).
+-- case behaved as expected. It tests the guards and the sweep that are installed; the
+-- marked lines let a pre-deploy dry run apply the migration text inside the same
+-- transaction (v_apply; several migrations: their text in order) or run without a
+-- guard to show the old behaviour (v_require_guard, v_require_role_guard or
+-- v_require_admin_read false).
 --
 -- Expected "ok" cases are the app's own flows; "ok=<status>" also checks the
 -- listing's status afterwards. Expected "err" cases are the bypasses the guard
@@ -23,6 +30,8 @@ do $harness$
 declare
   v_apply text := '';               -- dry run: the migration text
   v_require_guard boolean := true;  -- baseline: false
+  v_require_role_guard boolean := true;  -- baseline of the garage-account guard: false
+  v_require_admin_read boolean := true;  -- baseline of the admins' garage read access: false
   v_summary jsonb;
 
   u_priv uuid := gen_random_uuid();
@@ -30,12 +39,18 @@ declare
   u_gar2 uuid := gen_random_uuid();
   u_admin uuid := gen_random_uuid();
   u_viewer uuid := gen_random_uuid();
+  u_gar3 uuid := gen_random_uuid();
+  u_down uuid := gen_random_uuid();
   g_ok uuid;
   g_noplan uuid;
+  g_classic uuid;
+  g_down uuid;
 
   p1 uuid; p2 uuid; p3 uuid; p4 uuid; p5 uuid; p6 uuid; p7 uuid; p8 uuid; p10 uuid; p11 uuid; p12 uuid; p13 uuid; p14 uuid;
   g1 uuid; g2 uuid; g3 uuid; g4 uuid; g5 uuid; g6 uuid; g7 uuid; g8 uuid;
   h1 uuid; h2 uuid; h3 uuid;
+  c1 uuid; c2 uuid; c3 uuid; c4 uuid;
+  d1 uuid; d2 uuid; d3 uuid; d4 uuid; d5 uuid; d6 uuid;
 
   v_ins text := $s$insert into public.listings (brand, model, title, year, mileage_km, fuel, gearbox, body,
     purchase_price_chf, deal_type, financing_type, user_id, created_by, status, location, canton_code)
@@ -43,6 +58,11 @@ declare
     'direct_purchase', 'cash', %L, %L, %L, 'Zürich, ZH', 'ZH')$s$;
   v_finalize text := $s$update public.listings set status = 'pending', draft_delete_at = null,
     archived_at = null, archived_reason = null where id = %L$s$;
+  -- An insert with a Baujahr and a seller type (NULL: the trigger derives it from the role).
+  v_ins_sy text := $s$insert into public.listings (brand, model, title, year, mileage_km, fuel, gearbox, body,
+    purchase_price_chf, deal_type, financing_type, seller_type, user_id, created_by, status, location, canton_code)
+    values ('Audi', 'Q3', 'Guard test', %s, 50000, 'Benzin', 'Automatik', 'SUV', 10000,
+    'direct_purchase', 'cash', %L, %L, %L, %L, 'Zürich, ZH', 'ZH')$s$;
 begin
   if v_apply <> '' then
     execute v_apply;
@@ -53,6 +73,18 @@ begin
     where tgname = 'zz_guard_listing_status_transition' and tgrelid = 'public.listings'::regclass
   ) then
     raise exception 'GUARD_TEST guard trigger zz_guard_listing_status_transition is not installed';
+  end if;
+  if v_require_role_guard and not exists (
+    select 1 from pg_trigger
+    where tgname = 'zz_guard_listing_garage_seller_role' and tgrelid = 'public.listings'::regclass
+  ) then
+    raise exception 'GUARD_TEST guard trigger zz_guard_listing_garage_seller_role is not installed';
+  end if;
+  if v_require_admin_read and not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'garages' and policyname = 'Admins can view all garages'
+  ) then
+    raise exception 'GUARD_TEST policy "Admins can view all garages" is not installed';
   end if;
   if v_require_guard
      and position('dealer_has_entitlement' in pg_get_functiondef('public.sweep_reactivate_paused'::regproc)) = 0 then
@@ -109,14 +141,15 @@ begin
   $f$;
 
   execute $f$
-    create function pg_temp.t_listing(p_owner uuid, p_seller text, p_garage uuid, p_status text) returns uuid
+    create function pg_temp.t_listing(p_owner uuid, p_seller text, p_garage uuid, p_status text,
+      p_year integer default 2018) returns uuid
     language plpgsql as $b$
     declare v_id uuid;
     begin
       insert into public.listings (brand, model, title, year, mileage_km, fuel, gearbox, body,
         purchase_price_chf, deal_type, financing_type, seller_type, garage_id, user_id, created_by,
         status, location, canton_code)
-      values ('Audi', 'Q3', 'Guard test', 2018, 50000, 'Benzin', 'Automatik', 'SUV', 10000,
+      values ('Audi', 'Q3', 'Guard test', p_year, 50000, 'Benzin', 'Automatik', 'SUV', 10000,
         'direct_purchase', 'cash', p_seller, p_garage, p_owner, p_owner,
         p_status::public.listing_status, 'Zürich, ZH', 'ZH')
       returning id into v_id;
@@ -275,14 +308,99 @@ begin
   perform pg_temp.t_case('NM05 scheduler keeps a no-plan garage paused', 'ok=paused', null, null, 'select public.sweep_reactivate_paused()', h1);
   perform pg_temp.t_case('NC01 scheduler unpauses garage', 'ok', null, null, format('update public.listings set status = %L, paused_at = null, pause_until = null where id = %L', 'published', h2), h2);
 
+  -- Garage listings need a garage account; the Baujahr follows the seller type.
+  -- u_gar3: a garage with a plan and free slots. u_down: a garage account that the
+  -- admin role switch (set-user-role, profiles.role only) turned into a private
+  -- account; it keeps its garage and the garage's plan.
+  insert into auth.users (id, email, raw_user_meta_data) values
+    (u_gar3, 'guard-test-' || u_gar3 || '@example.invalid', '{"role":"garage","garage_name":"Guard Test Classics"}'),
+    (u_down, 'guard-test-' || u_down || '@example.invalid', '{"role":"garage","garage_name":"Guard Test Former Garage"}');
+  select id into g_classic from public.garages where owner_user_id = u_gar3;
+  select id into g_down from public.garages where owner_user_id = u_down;
+  if g_classic is null or g_down is null then
+    raise exception 'GUARD_TEST fixture garages were not created';
+  end if;
+  update public.garages set plan = 'growth', listing_limit = 5 where id in (g_classic, g_down);
+  insert into public.dealer_admin_overrides (dealer_id, plan_id, ends_at, notes)
+    select g.id, p.id, now() + interval '30 days', 'guard test'
+      from public.dealer_plans p cross join (values (g_classic), (g_down)) as g(id)
+     where p.code = 'growth';
+
+  c1 := pg_temp.t_listing(u_gar3, 'garage', g_classic, 'draft');
+  c2 := pg_temp.t_listing(u_gar3, 'garage', g_classic, 'draft', 1975);
+  c3 := pg_temp.t_listing(u_gar3, 'private', null, 'draft');
+  c4 := pg_temp.t_listing(u_gar3, 'garage', g_classic, 'pending', 1975);
+  d1 := pg_temp.t_listing(u_down, 'private', null, 'draft');
+  d2 := pg_temp.t_listing(u_down, 'garage', g_down, 'draft', 1975);
+  d3 := pg_temp.t_listing(u_down, 'garage', g_down, 'published');
+  d4 := pg_temp.t_listing(u_down, 'garage', g_down, 'published');
+  d5 := pg_temp.t_listing(u_down, 'garage', g_down, 'draft');
+  d6 := pg_temp.t_listing(u_down, 'garage', g_down, 'pending', 1975);
+  update public.listings set status = 'paused', paused_at = now(), pause_until = now() + interval '7 days' where id = d3;
+  update public.profiles set role = 'private' where id = u_down;
+
+  -- Baujahr: private from 1990, garage from 1900.
+  perform pg_temp.t_case('Y01 private new draft from 1990', 'ok', u_priv, 'authenticated', format(v_ins_sy, 1990, null::text, u_priv, u_priv, 'draft'), null);
+  perform pg_temp.t_case('Y02 private new draft from 1975', 'err', u_priv, 'authenticated', format(v_ins_sy, 1975, null::text, u_priv, u_priv, 'draft'), null);
+  perform pg_temp.t_case('Y03 private edits its draft to 1975', 'err', u_priv, 'authenticated', format('update public.listings set year = 1975 where id = %L', p13), p13);
+  perform pg_temp.t_case('YG01 garage new draft from 1975 (wizard, no seller type sent)', 'ok', u_gar3, 'authenticated', format(v_ins_sy, 1975, null::text, u_gar3, u_gar3, 'draft'), null);
+  perform pg_temp.t_case('YG02 garage new draft from 1900, seller type sent', 'ok', u_gar3, 'authenticated', format(v_ins_sy, 1900, 'garage', u_gar3, u_gar3, 'draft'), null);
+  perform pg_temp.t_case('YG03 garage new draft from 1899', 'err', u_gar3, 'authenticated', format(v_ins_sy, 1899, null::text, u_gar3, u_gar3, 'draft'), null);
+  perform pg_temp.t_case('YG04 garage edits its draft to 1975', 'ok', u_gar3, 'authenticated', format('update public.listings set year = 1975 where id = %L', c1), c1);
+  perform pg_temp.t_case('YG05 garage publishes the 1975 draft', 'ok=published', u_gar3, 'authenticated', format('select public.publish_garage_listing(%L::uuid)', c1), c1);
+  perform pg_temp.t_case('YG06 garage submits a 1975 draft (auto-publish)', 'ok=published', u_gar3, 'authenticated', format(v_finalize, c2), c2);
+  perform pg_temp.t_case('YG07 garage pauses the 1975 listing', 'ok=paused', u_gar3, 'authenticated', format('select public.pause_listing(%L::uuid, 7)', c1), c1);
+  perform pg_temp.t_case('YG08 garage unpauses the 1975 listing', 'ok=published', u_gar3, 'authenticated', format('select public.unpause_listing(%L::uuid)', c1), c1);
+  perform pg_temp.t_case('YG09 garage marks a 1975 listing sold', 'ok=sold', u_gar3, 'authenticated', format('select public.mark_listing_sold(%L::uuid)', c2), c2);
+  perform pg_temp.t_case('YG10 garage marks it available again', 'ok=published', u_gar3, 'authenticated', format('select public.mark_listing_available(%L::uuid)', c2), c2);
+  perform pg_temp.t_case('YG11 garage edits the published 1975 listing', 'ok', u_gar3, 'authenticated', format('update public.listings set title = %L, updated_at = now() where id = %L', 'Guard test edit', c1), c1);
+  perform pg_temp.t_case('YG12 garage turns its own private draft into a garage listing', 'ok=draft', u_gar3, 'authenticated', format('update public.listings set garage_id = %L, seller_type = %L where id = %L', g_classic, 'garage', c3), c3);
+  perform pg_temp.t_case('YG13 viewer counts a view of the 1975 listing', 'ok', u_viewer, 'authenticated', format('select public.increment_listing_view(%L::uuid)', c1), c1);
+  perform pg_temp.t_case('YG14 admin publishes a pending 1975 garage listing', 'ok=published', u_admin, 'authenticated', format('update public.listings set status = %L where id = %L', 'published', c4), c4);
+
+  -- A private account cannot make a garage listing.
+  perform pg_temp.t_case('R01 private insert as a garage listing', 'err', u_priv, 'authenticated', format(v_ins_sy, 2018, 'garage', u_priv, u_priv, 'draft'), null);
+  perform pg_temp.t_case('R02 private insert as a garage listing from 1975', 'err', u_priv, 'authenticated', format(v_ins_sy, 1975, 'garage', u_priv, u_priv, 'draft'), null);
+
+  -- An account switched to private keeps its garage, but not the garage paths.
+  perform pg_temp.t_case('RD01 switched-to-private account inserts a garage listing from 1975', 'err', u_down, 'authenticated', format(v_ins_sy, 1975, 'garage', u_down, u_down, 'draft'), null);
+  perform pg_temp.t_case('RD02 switched-to-private account turns its private draft into a garage listing', 'err', u_down, 'authenticated', format('update public.listings set garage_id = %L, seller_type = %L where id = %L', g_down, 'garage', d1), d1);
+  perform pg_temp.t_case('RD03 switched-to-private account publishes its garage draft', 'err', u_down, 'authenticated', format('select public.publish_garage_listing(%L::uuid)', d2), d2);
+  perform pg_temp.t_case('RD04 switched-to-private account submits its garage draft (auto-publish)', 'err', u_down, 'authenticated', format(v_finalize, d2), d2);
+  perform pg_temp.t_case('RD05 switched-to-private account unpauses its garage listing', 'err', u_down, 'authenticated', format('select public.unpause_listing(%L::uuid)', d3), d3);
+  perform pg_temp.t_case('RD06 switched-to-private account edits its garage draft', 'ok=draft', u_down, 'authenticated', format('update public.listings set title = %L, updated_at = now() where id = %L', 'Guard test edit', d2), d2);
+  perform pg_temp.t_case('RD07 switched-to-private account pauses its published garage listing', 'ok=paused', u_down, 'authenticated', format('select public.pause_listing(%L::uuid, 7)', d4), d4);
+  perform pg_temp.t_case('RD08 switched-to-private account archives its garage draft', 'ok', u_down, 'authenticated', format('select public.archive_listing(%L::uuid)', d5), d5);
+
+  -- Trusted callers are not judged.
+  perform pg_temp.t_case('RS01 service role inserts a garage listing for a private account', 'ok', null, 'service_role', format(v_ins_sy, 2018, 'garage', u_priv, u_priv, 'draft'), null);
+  perform pg_temp.t_case('RA01 admin publishes the pending garage listing of a switched-to-private account', 'ok=published', u_admin, 'authenticated', format('update public.listings set status = %L where id = %L', 'published', d6), d6);
+
+  -- Admin actions on a garage listing from the browser (details modal, all-listings
+  -- table) and who can see which garage.
+  perform pg_temp.t_case('AG01 admin edits a published garage listing', 'ok=published', u_admin, 'authenticated', format('update public.listings set title = %L, updated_at = now() where id = %L', 'Guard test admin edit', c1), c1);
+  perform pg_temp.t_case('AG02 admin extends a garage listing', 'ok=published', u_admin, 'authenticated', format('update public.listings set expires_at = now() + interval %L where id = %L', '60 days', c1), c1);
+  perform pg_temp.t_case('AG03 admin sets premium on a garage listing', 'ok=published', u_admin, 'authenticated', format('update public.listings set premium = true, is_premium = true, premium_until = now() + interval %L where id = %L', '30 days', c1), c1);
+  perform pg_temp.t_case('V01 admin sees every garage', 'ok', u_admin, 'authenticated', format('do $v$ begin if not exists (select 1 from public.garages where id = %L) then raise exception %L; end if; end $v$', g_ok, 'garage_hidden_from_admin'), null);
+  perform pg_temp.t_case('V02 garage owner sees no other garage', 'ok', u_gar3, 'authenticated', format('do $v$ begin if exists (select 1 from public.garages where id = %L) then raise exception %L; end if; end $v$', g_ok, 'other_garage_visible'), null);
+  perform pg_temp.t_case('V03 garage owner still sees its own garage', 'ok', u_gar3, 'authenticated', format('do $v$ begin if not exists (select 1 from public.garages where id = %L) then raise exception %L; end if; end $v$', g_classic, 'own_garage_hidden'), null);
+  perform pg_temp.t_case('V04 private account sees no garage', 'ok', u_priv, 'authenticated', format('do $v$ begin if exists (select 1 from public.garages where id = %L) then raise exception %L; end if; end $v$', g_ok, 'garage_visible_to_private'), null);
+  perform pg_temp.t_case('V05 signed-out visitor sees no garage', 'ok', null, 'anon', format('do $v$ begin if exists (select 1 from public.garages where id = %L) then raise exception %L; end if; end $v$', g_ok, 'garage_visible_to_anon'), null);
+
   select jsonb_build_object(
     'guard', v_require_guard,
+    'role_guard', v_require_role_guard,
+    'admin_read', v_require_admin_read,
     'apply_md5', case when v_apply = '' then null else md5(v_apply) end,
     'total', count(*),
     'fail', count(*) filter (where not (
       (expected = 'ok' and outcome = 'ok')
       or (expected = 'err' and outcome like 'ERR%')
       or (expected like 'ok=%' and outcome = 'ok' and status_after = substr(expected, 4)))),
+    'failed', coalesce(jsonb_agg(jsonb_build_array(id, expected, outcome, status_after) order by n) filter (where not (
+      (expected = 'ok' and outcome = 'ok')
+      or (expected = 'err' and outcome like 'ERR%')
+      or (expected like 'ok=%' and outcome = 'ok' and status_after = substr(expected, 4)))), '[]'::jsonb),
     'results', jsonb_agg(jsonb_build_array(id, expected, outcome, status_after) order by n))
   into v_summary
   from pg_temp.t_results;
