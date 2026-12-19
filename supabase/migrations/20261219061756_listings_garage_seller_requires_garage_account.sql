@@ -16,11 +16,11 @@
 -- The trigger zz_guard_listing_garage_seller_role closes both for a signed-in
 -- caller who is not an admin. A listing becomes a garage listing (insert or
 -- switch), or goes online as one (publish_garage_listing, the auto-publish on
--- submit, unpause, «Wieder verfügbar»), only when its owner's account is a garage
--- account (profiles.role = 'garage'). This makes true what the comments in
--- 20260729093000 ("cannot be forged by a private user") and 20261201064400 ("Not on
--- INSERT: apply_listing_seller_metadata sets the seller type of a new listing from
--- the owner's role") assume.
+-- submit, «Reaktivieren» after a pause or a sale), only when its owner's account
+-- is a garage account (profiles.role = 'garage'). This makes true what the
+-- comments in 20260729093000 ("cannot be forged by a private user") and
+-- 20261201064400 ("Not on INSERT: apply_listing_seller_metadata sets the seller
+-- type of a new listing from the owner's role") assume.
 --
 -- Not judged:
 -- - trusted callers, as in guard_listing_status_transition: the scheduler and SQL

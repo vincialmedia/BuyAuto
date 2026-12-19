@@ -53,7 +53,7 @@ declare
   h1 uuid; h2 uuid; h3 uuid;
   c1 uuid; c2 uuid; c3 uuid; c4 uuid; c5 uuid;
   c6 uuid := gen_random_uuid();  -- inserted by the YG15 case itself
-  d1 uuid; d2 uuid; d3 uuid; d4 uuid; d5 uuid; d6 uuid; d7 uuid; d8 uuid;
+  d1 uuid; d2 uuid; d3 uuid; d4 uuid; d5 uuid; d6 uuid; d7 uuid; d8 uuid; d9 uuid; d10 uuid;
   n1 uuid;
 
   v_ins text := $s$insert into public.listings (brand, model, title, year, mileage_km, fuel, gearbox, body,
@@ -352,7 +352,7 @@ begin
     raise exception 'GUARD_TEST fixture garages were not created';
   end if;
   update public.garages set plan = 'growth', listing_limit = 5 where id in (g_classic, g_down);
-  update public.garages set listing_limit = 10 where id = g_down;  -- room for every bypass the baseline run lets through
+  update public.garages set listing_limit = 12 where id = g_down;  -- room for every bypass the baseline run lets through
   insert into public.dealer_admin_overrides (dealer_id, plan_id, ends_at, notes)
     select g.id, p.id, now() + interval '30 days', 'guard test'
       from public.dealer_plans p cross join (values (g_classic), (g_down)) as g(id)
@@ -371,6 +371,10 @@ begin
   d6 := pg_temp.t_listing(u_down, 'garage', g_down, 'pending', 1975);
   d7 := pg_temp.t_listing(u_down, 'garage', g_down, 'sold');
   d8 := pg_temp.t_listing(u_down, 'garage', g_down, 'pending');
+  -- RD03, RD04 and RD10 each get their own draft, so a run without the role guard
+  -- shows every one of them putting a draft online.
+  d9 := pg_temp.t_listing(u_down, 'garage', g_down, 'draft', 1975);
+  d10 := pg_temp.t_listing(u_down, 'garage', g_down, 'draft', 1975);
   update public.listings set status = 'paused', paused_at = now(), pause_until = now() + interval '7 days' where id = d3;
   update public.profiles set role = 'private' where id = u_down;
   update public.profiles set role = 'garage' where id = u_nogar;
@@ -411,14 +415,14 @@ begin
   perform pg_temp.t_case('RD01 switched-to-private account inserts a garage listing from 1975', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format(v_ins_sy, 1975, 'garage', u_down, u_down, 'draft'), null);
   perform pg_temp.t_case('RD02 switched-to-private account turns its private draft into a garage listing', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format('update public.listings set garage_id = %L, seller_type = %L where id = %L', g_down, 'garage', d1), d1);
   perform pg_temp.t_case('RD03 switched-to-private account publishes its garage draft', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format('select public.publish_garage_listing(%L::uuid)', d2), d2);
-  perform pg_temp.t_case('RD04 switched-to-private account submits its garage draft (auto-publish)', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format(v_finalize, d2), d2);
+  perform pg_temp.t_case('RD04 switched-to-private account submits its garage draft (auto-publish)', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format(v_finalize, d9), d9);
   perform pg_temp.t_case('RD05 switched-to-private account unpauses its garage listing', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format('select public.unpause_listing(%L::uuid)', d3), d3);
   perform pg_temp.t_case('RD06 switched-to-private account edits its garage draft', 'ok=draft', u_down, 'authenticated', format('update public.listings set title = %L, updated_at = now() where id = %L', 'Guard test edit', d2), d2);
   perform pg_temp.t_case('RD07 switched-to-private account pauses its published garage listing', 'ok=paused', u_down, 'authenticated', format('select public.pause_listing(%L::uuid, 7)', d4), d4);
   perform pg_temp.t_case('RD08 switched-to-private account archives its garage draft', 'ok', u_down, 'authenticated', format('select public.archive_listing(%L::uuid)', d5), d5);
   perform pg_temp.t_case('RD09 switched-to-private account inserts a garage listing as pending (auto-publish)', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format(v_ins_sy, 2018, 'garage', u_down, u_down, 'pending'), null);
-  perform pg_temp.t_case('RD10 switched-to-private account publishes its garage draft with a direct update', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format('update public.listings set status = %L where id = %L', 'published', d2), d2);
-  perform pg_temp.t_case('RD11 switched-to-private account marks its sold garage listing available («Wieder verfügbar»)', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format('select public.mark_listing_available(%L::uuid)', d7), d7);
+  perform pg_temp.t_case('RD10 switched-to-private account publishes its garage draft with a direct update', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format('update public.listings set status = %L where id = %L', 'published', d10), d10);
+  perform pg_temp.t_case('RD11 switched-to-private account puts its sold garage listing back online («Reaktivieren» after a sale)', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format('select public.mark_listing_available(%L::uuid)', d7), d7);
   perform pg_temp.t_case('RD12 switched-to-private account publishes its pending garage listing with a direct update', 'err=listing_garage_requires_garage_account', u_down, 'authenticated', format('update public.listings set status = %L where id = %L', 'published', d8), d8);
 
   -- A garage account still needs its own garage. The role guard now answers M05,
