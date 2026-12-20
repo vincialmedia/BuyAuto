@@ -1,9 +1,9 @@
 -- Test of the listing status guard (trigger zz_guard_listing_status_transition,
 -- migration 20261201064400_guard_listing_status_transitions.sql), the garage-account
 -- guard (trigger zz_guard_listing_garage_seller_role, migration
--- 20261219061756_listings_garage_seller_requires_garage_account.sql), the admins'
+-- 20261220223628_listings_garage_seller_requires_garage_account.sql), the admins'
 -- read access to garages (policy "Admins can view all garages", migration
--- 20261219062649_garages_admins_can_view_all.sql, which admin actions on garage
+-- 20261220223648_garages_admins_can_view_all.sql, which admin actions on garage
 -- listings need) and the Baujahr rule (listings_year_check, migration
 -- 20261217115523: private from 1990, garage from 1900).
 --
