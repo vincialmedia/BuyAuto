@@ -1,4 +1,4 @@
-import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { useRouter } from "next/router";
 import type { ParsedUrlQuery } from "querystring";
 import dynamic from "next/dynamic";
@@ -47,6 +47,7 @@ import {
   hasUnsavedStepInput,
   resumeStepForRestore,
 } from "./wizardResume";
+import { draftListingId, editListingQuery, garageOpensListingFromRow, withoutEditQuery } from "./garageDraftRestore";
 
 const StepLoading = () => (
   <div className="flex items-center justify-center py-12">
@@ -98,6 +99,14 @@ interface WizardContextType {
   furthestStep: number;
   /** Progress bar jump: back to any earlier step, forward up to furthestStep. */
   jumpToStep: (step: number) => void | Promise<void>;
+  /**
+   * A garage publish (Step 5) is running: set from the click until that publish
+   * has ended. Kept here, not in Step 5, so a Step 5 mounted again meanwhile
+   * cannot start a second one.
+   */
+  garagePublishRunningRef: MutableRefObject<boolean>;
+  isPublishingGarage: boolean;
+  setIsPublishingGarage: (publishing: boolean) => void;
 }
 
 const WizardContext = createContext<WizardContextType | undefined>(undefined);
@@ -347,6 +356,14 @@ export default function ListingWizard() {
   // visit: the loader also re-runs on sign-in, when ?draft= is added and when
   // a signed-in tab is focused again, and none of those may move the step.
   const resumeAppliedRef = useRef(false);
+  // The URL and account the page shows now. Loader runs can overlap (a
+  // sign-in event while one awaits); rule 2 and rule 3 (the garage moves to
+  // and from ?edit=) move the page only while it still shows the URL and
+  // account their run started with. The loader's other URL changes don't ask.
+  const shownQueryRef = useRef(router.query);
+  shownQueryRef.current = router.query;
+  const shownUserIdRef = useRef(user?.id ?? null);
+  shownUserIdRef.current = user?.id ?? null;
   // This page holds a draft: a run restored one, or its autosave created one.
   // Until then, a later run (the first could not look for a draft, e.g. a
   // load error) may still open the draft at its step, as long as the seller
@@ -363,6 +380,11 @@ export default function ListingWizard() {
   const registerStepBusy = useCallback((busy: () => boolean) => {
     stepBusyRef.current = busy;
   }, []);
+  // A garage publish is running (Step 5): the seller stays on Step 5 and no
+  // second publish starts in this wizard until it has ended. The lock lives as
+  // long as this wizard: a page left and opened again starts with a new one.
+  const garagePublishRunningRef = useRef(false);
+  const [isPublishingGarage, setIsPublishingGarage] = useState(false);
   // The step a restore jumped to: that jump reports no listing_step.
   const restoreJumpStepRef = useRef<number | null>(null);
   const currentStepRef = useRef(currentStep);
@@ -501,6 +523,7 @@ export default function ListingWizard() {
   }, [isGarage]);
 
   const prevStep = useCallback(() => {
+    if (garagePublishRunningRef.current) return;
     sellerMovedRef.current = true;
     setCurrentStep((prev) => {
       if (prev <= 1) return prev;
@@ -533,7 +556,7 @@ export default function ListingWizard() {
 
   const jumpToStep = useCallback(
     async (step: number) => {
-      if (step === currentStep) return;
+      if (step === currentStep || garagePublishRunningRef.current) return;
       if (step < currentStep) {
         sellerMovedRef.current = true;
         setCurrentStep(step);
@@ -594,6 +617,9 @@ export default function ListingWizard() {
       registerStepBusy,
       furthestStep,
       jumpToStep,
+      garagePublishRunningRef,
+      isPublishingGarage,
+      setIsPublishingGarage,
     }),
     [
       data,
@@ -612,6 +638,7 @@ export default function ListingWizard() {
       registerStepBusy,
       furthestStep,
       jumpToStep,
+      isPublishingGarage,
     ]
   );
 
@@ -666,6 +693,14 @@ export default function ListingWizard() {
       try {
         const draftQuery = router.query.draft;
         const editQuery = router.query.edit;
+        // Another run (or the seller) moved the page on since this run started,
+        // or another account signed in: this run must not move the page. Its
+        // replace could target the URL already shown, and no run would end
+        // the loading.
+        const pageMovedOn = () =>
+          shownQueryRef.current.draft !== draftQuery ||
+          shownQueryRef.current.edit !== editQuery ||
+          shownUserIdRef.current !== (user?.id ?? null);
 
         // A Rechner link only seeds a fresh wizard: never an edit, an explicit
         // draft, a garage, or unsaved local work (handled below).
@@ -849,7 +884,14 @@ export default function ListingWizard() {
           return;
         }
 
-        if (typeof draftQuery === "string" && draftQuery.length > 0) {
+        // A garage's ?edit= page always opens from the listing row, also with a
+        // ?draft= next to it («Entwurf speichern» adds one). A garage draft is
+        // restored without the row's id and status (below): read here, it would
+        // turn the edit into a new listing and the next save would insert a
+        // second row for the same car.
+        const opensFromListingRow = garageOpensListingFromRow(isGarage, editQuery);
+
+        if (typeof draftQuery === "string" && draftQuery.length > 0 && !opensFromListingRow) {
           const draft = await getListingDraftById({ user, draftId: draftQuery });
           // A later run reading back the draft this page holds, in a version
           // it saved or restored itself: the page has all of it and may have
@@ -870,12 +912,46 @@ export default function ListingWizard() {
             return;
           }
           if (draft) {
+            // The same from the draft's side: a garage draft that carries a
+            // listing id belongs to that listing (saved while it was edited;
+            // the draft of a new garage listing never stores one). The page
+            // moves to that listing's edit page instead of taking the draft
+            // over as a new listing. A row confirmed gone leaves the draft to
+            // be restored as a new listing below; after a failed check nothing
+            // is restored.
+            const editedListingId = isGarage ? draftListingId(draft.data) : null;
+            if (editedListingId) {
+              const linked = await readLinkedListing(editedListingId);
+              if (linked.listing) {
+                if (pageMovedOn()) return;
+                // Also on a later run (the first load failed): the open step
+                // unmounts and is mounted again with the listing.
+                setIsLoadingFromQuery(true);
+                await router.replace(
+                  { pathname: router.pathname, query: editListingQuery(router.query, editedListingId, RECHNER_SEED_PARAMS) },
+                  undefined,
+                  { shallow: true }
+                );
+                // Still loading: the run for the new URL opens the listing.
+                return;
+              }
+              if (!linked.gone) throw new Error("Could not read the listing a garage draft belongs to");
+            }
             setDraftIdSynced(draft.id);
             const draftDataRaw = (draft.data as any) ?? {};
             if (isGarage) {
               const { id: _id, status: _status, ...rest } = draftDataRaw ?? {};
-              setData((prev) => ({ ...prev, ...(rest as any), id: undefined }));
-              const furthest = resumeAt({ ...(rest as Partial<ListingData>), id: undefined }, 0);
+              // Photos added before the sign-in are previews of files in this
+              // browser: rebuilt as for a private seller, and those that
+              // stayed in another browser send the seller to the photo step.
+              const { data: hydrated, pairs, lostPhotos } = await rehydrateGuestImagesInData(
+                rest as Partial<ListingData>,
+                guestImageFilesRef.current
+              );
+              setGuestImageFiles(pairs);
+              // Nor the id, status and row fields of a listing this page held before.
+              setData((prev) => ({ ...prev, ...(hydrated as any), ...WITHOUT_ROW, status: undefined }));
+              const furthest = resumeAt({ ...hydrated, ...WITHOUT_ROW }, lostPhotos);
               if (furthest) setData((prev) => ({ ...prev, furthest_step: furthest }));
             } else {
               const { data: hydrated, pairs, lostPhotos } = await rehydrateGuestImagesInData(
@@ -896,7 +972,30 @@ export default function ListingWizard() {
         }
 
         if (typeof editQuery === "string" && editQuery.length > 0) {
-          const listing = await getListingByIdForOwner(editQuery, user);
+          let listing = await getListingByIdForOwner(editQuery, user);
+          // A garage's edit page whose listing is gone, with the draft saved on
+          // it next to it: the draft opens on its own, where the check above
+          // finds the listing gone and restores the draft as a new listing.
+          // When the page opens, and on a later run (a tab return) only while
+          // the page holds neither that listing nor new work of the seller. A
+          // page that edited the listing keeps its id and status, and the run
+          // for the new URL would not restore the draft it saved itself: it
+          // stays as before.
+          const opensDraftInstead = !laterRun || (dataRef.current.id !== editQuery && !workInProgress());
+          if (opensDraftInstead && !listing && opensFromListingRow && typeof draftQuery === "string" && draftQuery.length > 0) {
+            const linked = await readLinkedListing(editQuery);
+            if (linked.gone) {
+              if (pageMovedOn()) return;
+              setIsLoadingFromQuery(true);
+              await router.replace({ pathname: router.pathname, query: withoutEditQuery(router.query) }, undefined, {
+                shallow: true,
+              });
+              // Still loading: the run for the new URL restores the draft.
+              return;
+            }
+            // The first read failed and this one found the row: it opens.
+            listing = linked.listing as typeof listing;
+          }
           // A later run (a tab return) that reads back the listing this page
           // edits, unchanged since the page last matched it, brings nothing:
           // what isn't saved yet stays (a looked-up Typenschein, photos added
@@ -1389,7 +1488,7 @@ export default function ListingWizard() {
                     variant="outline"
                     className="rounded-2xl h-10 px-3 sm:px-4 border-neutral-200 bg-white hover:bg-neutral-50"
                     onClick={onSaveDraft}
-                    disabled={!canSaveDraft || isSavingDraft}
+                    disabled={!canSaveDraft || isSavingDraft || isPublishingGarage}
                   >
                     <Save className="h-4 w-4 sm:mr-2" />
                     <span className="hidden sm:inline">{isSavingDraft ? "Speichern..." : "Entwurf speichern"}</span>

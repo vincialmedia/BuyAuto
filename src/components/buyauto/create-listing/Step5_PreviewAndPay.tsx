@@ -3,6 +3,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useWizard } from "./ListingWizard";
 import { rowAlignmentAfterSave } from "./listingRowPatch";
+import { resolvePublishPhotos } from "./guestPhotoPublish";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Check, Star } from "lucide-react";
@@ -264,7 +265,20 @@ async function reportConfirmedPayment(paymentIntentId: string, amountChf: number
 }
 
 export default function Step5_PreviewAndPay() {
-  const { data, updateData, nextStep, prevStep, setIsComplete, draftId, setDraftId, guestImageFiles, setGuestImageFiles } = useWizard();
+  const {
+    data,
+    updateData,
+    nextStep,
+    prevStep,
+    setIsComplete,
+    draftId,
+    setDraftId,
+    guestImageFiles,
+    setGuestImageFiles,
+    garagePublishRunningRef,
+    isPublishingGarage,
+    setIsPublishingGarage,
+  } = useWizard();
   const { user, loading: userLoading, profile } = useAuth();
   const { toast } = useToast();
   const router = useRouter();
@@ -273,7 +287,6 @@ export default function Step5_PreviewAndPay() {
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [paymentInitiated, setPaymentInitiated] = useState(false);
   const [isPreparingPayment, setIsPreparingPayment] = useState(false);
-  const [isPublishingGarage, setIsPublishingGarage] = useState(false);
   const [garagePublishError, setGaragePublishError] = useState<{
     message: string;
     code?: string | null;
@@ -969,14 +982,36 @@ export default function Step5_PreviewAndPay() {
   };
 
   // GARAGE USERS: Publish directly (enforce limits)
-  const handleGaragePublish = async () => {
+  const publishGarageListing = async () => {
     if (!user) return;
+
+    // Photos a guest added before signing in with a garage account are still
+    // previews of files in this browser (Step 4). They are uploaded before the
+    // listing is saved, and both saves below send that list: `data` in this
+    // click still holds the previews, which the payload drops. A failed upload
+    // or a missing photo ends the publish here, with nothing saved.
+    const photos = await resolvePublishPhotos({
+      images: data.images,
+      heldPreviews: guestImageFiles.map((p) => p.url),
+      requirePhotos: listingStatus !== "published",
+      upload: uploadPendingGuestImages,
+    });
+    if (photos.ok === false) {
+      setGaragePublishError({ message: photos.message });
+      toast({ title: "Veröffentlichen fehlgeschlagen", description: photos.message, variant: "destructive" });
+      return;
+    }
+    const publishImages = photos.images;
+    const buildPublishPayload = (): ListingUpdatePayload => ({
+      ...buildListingPayloadFromWizard(),
+      images: publishImages,
+    });
 
     let listingIdToUse: string | null = typeof data.id === "string" ? data.id : null;
 
     if (!listingIdToUse) {
       try {
-        const created = await createOrUpdateListing(buildListingPayloadFromWizard(), user);
+        const created = await createOrUpdateListing(buildPublishPayload(), user);
         if (created?.id) {
           listingIdToUse = created.id;
           updateData({ id: created.id, status: created.status ?? "draft" } as any);
@@ -1011,7 +1046,7 @@ export default function Step5_PreviewAndPay() {
     setIsPublishingGarage(true);
     try {
       try {
-        await createOrUpdateListing({ ...buildListingPayloadFromWizard(), id: listingIdToUse }, user);
+        await createOrUpdateListing({ ...buildPublishPayload(), id: listingIdToUse }, user);
       } catch (e: any) {
         const message = typeof e?.message === "string" ? e.message : "Inserat konnte nicht gespeichert werden.";
         toast({ title: "Fehler", description: message, variant: "destructive" });
@@ -1153,6 +1188,23 @@ export default function Step5_PreviewAndPay() {
     }
   };
 
+  // One publish at a time, locked by the click itself: the photo upload and
+  // the first save run before the function above disables the button. The
+  // lock and the busy state are the wizard's, so they also hold for a Step 5
+  // that is mounted again while this publish runs.
+  const handleGaragePublish = async () => {
+    if (!user || garagePublishRunningRef.current) return;
+    garagePublishRunningRef.current = true;
+    setGaragePublishError(null);
+    setIsPublishingGarage(true);
+    try {
+      await publishGarageListing();
+    } finally {
+      garagePublishRunningRef.current = false;
+      setIsPublishingGarage(false);
+    }
+  };
+
   const handlePaymentSuccess = async (paymentIntent?: { id: string; amount: number }) => {
     // Verify payment synchronously to ensure status is updated before redirect
     if (clientSecret) {
@@ -1195,8 +1247,9 @@ export default function Step5_PreviewAndPay() {
   // Deferred login: a guest can fill the whole wizard and only needs to
   // authenticate here, at the final step. They sign in/register inline (no
   // navigation), so the listing they just entered stays in memory and the flow
-  // continues straight to publishing. Garages always sign in earlier (plan/
-  // entitlement), so this only affects private sellers.
+  // continues straight to publishing. A garage owner can arrive here signed
+  // out too (the gate takes any account): the garage publish uploads their
+  // photos as the private path does.
   if (!user && !userLoading) {
     return <GuestAuthGate />;
   }
@@ -1442,7 +1495,7 @@ export default function Step5_PreviewAndPay() {
           </div>
 
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between pt-6">
-            <Button variant="outline" onClick={prevStep} className="rounded-2xl w-full sm:w-auto">
+            <Button variant="outline" onClick={prevStep} disabled={isPublishingGarage} className="rounded-2xl w-full sm:w-auto">
               Zurück
             </Button>
 
