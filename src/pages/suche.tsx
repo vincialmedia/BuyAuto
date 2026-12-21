@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { searchListings, searchListingsOrThrow } from "@/services/listingsService";
 import { getIndexableBrandPages } from "@/services/brandIndexingService";
-import { type SearchQuery, type SearchResult } from "@/lib/buyauto/search";
+import { parseYearMinParam, type SearchQuery, type SearchResult } from "@/lib/buyauto/search";
 import { buildListingHref } from "@/lib/buyauto/listingUrl";
 import { debounce } from "@/lib/utils";
 import VerticalResultsList from "@/components/buyauto/search/VerticalResultsList";
@@ -55,7 +55,8 @@ function parseSearchQueryFromParams(query: Record<string, string | string[] | un
   if (query.brand) newQuery.brand = query.brand as string;
   if (query.model) newQuery.model = query.model as string;
   if (query.variant) newQuery.variant = query.variant as string;
-  if (query.yearMin) newQuery.yearMin = parseInt(query.yearMin as string, 10);
+  const yearMin = parseYearMinParam(query.yearMin);
+  if (yearMin !== undefined) newQuery.yearMin = yearMin;
   if (query.yearMax) newQuery.yearMax = parseInt(query.yearMax as string, 10);
   if (query.priceMin) newQuery.priceMin = parseInt(query.priceMin as string, 10);
   if (query.priceMax) newQuery.priceMax = parseInt(query.priceMax as string, 10);
