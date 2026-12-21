@@ -16,22 +16,28 @@ export const isGuestPreviewUrl = (url: unknown): url is string => typeof url ===
 export const GUEST_PHOTOS_UPLOAD_FAILED_MESSAGE =
   "Deine Fotos konnten nicht hochgeladen werden. Dein Inserat wurde noch nicht veröffentlicht. Bitte versuche es erneut.";
 
-/** A photo is missing: a preview without its file, or no photo at all. Only Step 4 can fix that. */
+/** A photo is missing: the list is empty, or the upload returned fewer photos than it shows. Only Step 4 can fix that. */
 export const GUEST_PHOTOS_MISSING_MESSAGE =
+  "Für dein Inserat fehlen Fotos. Gehe zurück zum Schritt «Fotos» und lade sie nochmals hoch. Dein Inserat wurde noch nicht veröffentlicht.";
+
+/** A photo in the list is a preview whose file this tab does not hold (it stayed in another browser). */
+export const GUEST_PHOTOS_NOT_HELD_MESSAGE =
   "Für dein Inserat fehlen Fotos. Gehe zurück zum Schritt «Fotos», entferne Fotos ohne Vorschau und lade sie nochmals hoch. Dein Inserat wurde noch nicht veröffentlicht.";
 
-export type PublishPhotos =
-  | { ok: true; images: string[] }
-  | { ok: false; reason: "upload_failed" | "photos_missing"; message: string };
+type RefusalReason = "upload_failed" | "photos_missing" | "previews_not_held";
+
+export type PublishPhotos = { ok: true; images: string[] } | { ok: false; reason: RefusalReason; message: string };
 
 const photoList = (images: unknown): string[] =>
   Array.isArray(images) ? images.filter((url): url is string => typeof url === "string") : [];
 
-const refused = (reason: "upload_failed" | "photos_missing"): PublishPhotos => ({
-  ok: false,
-  reason,
-  message: reason === "upload_failed" ? GUEST_PHOTOS_UPLOAD_FAILED_MESSAGE : GUEST_PHOTOS_MISSING_MESSAGE,
-});
+const MESSAGES: Record<RefusalReason, string> = {
+  upload_failed: GUEST_PHOTOS_UPLOAD_FAILED_MESSAGE,
+  photos_missing: GUEST_PHOTOS_MISSING_MESSAGE,
+  previews_not_held: GUEST_PHOTOS_NOT_HELD_MESSAGE,
+};
+
+const refused = (reason: RefusalReason): PublishPhotos => ({ ok: false, reason, message: MESSAGES[reason] });
 
 /**
  * The photo list a publish saves, with the previews uploaded first. Resolves
@@ -63,7 +69,7 @@ export async function resolvePublishPhotos(params: {
   }
 
   const held = new Set(params.heldPreviews);
-  if (previews.some((url) => !held.has(url))) return refused("photos_missing");
+  if (previews.some((url) => !held.has(url))) return refused("previews_not_held");
 
   let uploaded: readonly unknown[] | null;
   try {

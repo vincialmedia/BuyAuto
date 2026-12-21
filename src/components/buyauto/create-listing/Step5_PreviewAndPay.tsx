@@ -265,7 +265,20 @@ async function reportConfirmedPayment(paymentIntentId: string, amountChf: number
 }
 
 export default function Step5_PreviewAndPay() {
-  const { data, updateData, nextStep, prevStep, setIsComplete, draftId, setDraftId, guestImageFiles, setGuestImageFiles } = useWizard();
+  const {
+    data,
+    updateData,
+    nextStep,
+    prevStep,
+    setIsComplete,
+    draftId,
+    setDraftId,
+    guestImageFiles,
+    setGuestImageFiles,
+    garagePublishRunningRef,
+    isPublishingGarage,
+    setIsPublishingGarage,
+  } = useWizard();
   const { user, loading: userLoading, profile } = useAuth();
   const { toast } = useToast();
   const router = useRouter();
@@ -274,15 +287,12 @@ export default function Step5_PreviewAndPay() {
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [paymentInitiated, setPaymentInitiated] = useState(false);
   const [isPreparingPayment, setIsPreparingPayment] = useState(false);
-  const [isPublishingGarage, setIsPublishingGarage] = useState(false);
   const [garagePublishError, setGaragePublishError] = useState<{
     message: string;
     code?: string | null;
     details?: string | null;
     hint?: string | null;
   } | null>(null);
-  // True from the click on «Jetzt Veröffentlichen» until that publish has ended.
-  const garagePublishRunningRef = useRef(false);
 
   const isGarage = profile?.role === 'garage';
   const listingStatus = (data as any)?.status as string | undefined;
@@ -1179,7 +1189,9 @@ export default function Step5_PreviewAndPay() {
   };
 
   // One publish at a time, locked by the click itself: the photo upload and
-  // the first save run before the function above disables the button.
+  // the first save run before the function above disables the button. The
+  // lock and the busy state are the wizard's, so they also hold for a Step 5
+  // that is mounted again while this publish runs.
   const handleGaragePublish = async () => {
     if (!user || garagePublishRunningRef.current) return;
     garagePublishRunningRef.current = true;
@@ -1483,7 +1495,7 @@ export default function Step5_PreviewAndPay() {
           </div>
 
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between pt-6">
-            <Button variant="outline" onClick={prevStep} className="rounded-2xl w-full sm:w-auto">
+            <Button variant="outline" onClick={prevStep} disabled={isPublishingGarage} className="rounded-2xl w-full sm:w-auto">
               Zurück
             </Button>
 

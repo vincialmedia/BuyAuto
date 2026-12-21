@@ -38,3 +38,10 @@ export function editListingQuery(query: Query, listingId: string, dropKeys: read
   for (const key of dropKeys) delete next[key];
   return next;
 }
+
+/** The query without ?edit= (an edit page whose listing is gone, so its ?draft= opens alone); the rest kept. */
+export function withoutEditQuery(query: Query): Query {
+  const next: Query = { ...query };
+  delete next.edit;
+  return next;
+}

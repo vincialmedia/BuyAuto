@@ -1,4 +1,4 @@
-import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { useRouter } from "next/router";
 import type { ParsedUrlQuery } from "querystring";
 import dynamic from "next/dynamic";
@@ -47,7 +47,7 @@ import {
   hasUnsavedStepInput,
   resumeStepForRestore,
 } from "./wizardResume";
-import { draftListingId, editListingQuery, garageOpensListingFromRow } from "./garageDraftRestore";
+import { draftListingId, editListingQuery, garageOpensListingFromRow, withoutEditQuery } from "./garageDraftRestore";
 
 const StepLoading = () => (
   <div className="flex items-center justify-center py-12">
@@ -99,6 +99,14 @@ interface WizardContextType {
   furthestStep: number;
   /** Progress bar jump: back to any earlier step, forward up to furthestStep. */
   jumpToStep: (step: number) => void | Promise<void>;
+  /**
+   * A garage publish (Step 5) is running: set from the click until that publish
+   * has ended. Kept here, not in Step 5, so a Step 5 mounted again meanwhile
+   * cannot start a second one.
+   */
+  garagePublishRunningRef: MutableRefObject<boolean>;
+  isPublishingGarage: boolean;
+  setIsPublishingGarage: (publishing: boolean) => void;
 }
 
 const WizardContext = createContext<WizardContextType | undefined>(undefined);
@@ -364,6 +372,10 @@ export default function ListingWizard() {
   const registerStepBusy = useCallback((busy: () => boolean) => {
     stepBusyRef.current = busy;
   }, []);
+  // A garage publish is running (Step 5): the seller stays on Step 5 and no
+  // second publish starts until it has ended.
+  const garagePublishRunningRef = useRef(false);
+  const [isPublishingGarage, setIsPublishingGarage] = useState(false);
   // The step a restore jumped to: that jump reports no listing_step.
   const restoreJumpStepRef = useRef<number | null>(null);
   const currentStepRef = useRef(currentStep);
@@ -502,6 +514,7 @@ export default function ListingWizard() {
   }, [isGarage]);
 
   const prevStep = useCallback(() => {
+    if (garagePublishRunningRef.current) return;
     sellerMovedRef.current = true;
     setCurrentStep((prev) => {
       if (prev <= 1) return prev;
@@ -531,7 +544,7 @@ export default function ListingWizard() {
 
   const jumpToStep = useCallback(
     async (step: number) => {
-      if (step === currentStep) return;
+      if (step === currentStep || garagePublishRunningRef.current) return;
       if (step < currentStep) {
         sellerMovedRef.current = true;
         setCurrentStep(step);
@@ -592,6 +605,9 @@ export default function ListingWizard() {
       registerStepBusy,
       furthestStep,
       jumpToStep,
+      garagePublishRunningRef,
+      isPublishingGarage,
+      setIsPublishingGarage,
     }),
     [
       data,
@@ -610,6 +626,7 @@ export default function ListingWizard() {
       registerStepBusy,
       furthestStep,
       jumpToStep,
+      isPublishingGarage,
     ]
   );
 
@@ -885,6 +902,9 @@ export default function ListingWizard() {
             if (editedListingId) {
               const linked = await readLinkedListing(editedListingId);
               if (linked.listing) {
+                // Also on a later run (the first load failed): the open step
+                // unmounts and is mounted again with the listing.
+                setIsLoadingFromQuery(true);
                 await router.replace(
                   { pathname: router.pathname, query: editListingQuery(router.query, editedListingId, RECHNER_SEED_PARAMS) },
                   undefined,
@@ -930,6 +950,20 @@ export default function ListingWizard() {
 
         if (typeof editQuery === "string" && editQuery.length > 0) {
           const listing = await getListingByIdForOwner(editQuery, user);
+          // A garage's edit page whose listing is gone, with the draft saved on
+          // it next to it: the draft opens on its own, where the check above
+          // finds the listing gone and restores the draft as a new listing.
+          if (!listing && opensFromListingRow && typeof draftQuery === "string" && draftQuery.length > 0) {
+            const linked = await readLinkedListing(editQuery);
+            if (linked.gone) {
+              setIsLoadingFromQuery(true);
+              await router.replace({ pathname: router.pathname, query: withoutEditQuery(router.query) }, undefined, {
+                shallow: true,
+              });
+              // Still loading: the run for the new URL restores the draft.
+              return;
+            }
+          }
           // A later run (a tab return) that reads back the listing this page
           // edits, unchanged since the page last matched it, brings nothing:
           // what isn't saved yet stays (a looked-up Typenschein, photos added
@@ -1422,7 +1456,7 @@ export default function ListingWizard() {
                     variant="outline"
                     className="rounded-2xl h-10 px-3 sm:px-4 border-neutral-200 bg-white hover:bg-neutral-50"
                     onClick={onSaveDraft}
-                    disabled={!canSaveDraft || isSavingDraft}
+                    disabled={!canSaveDraft || isSavingDraft || isPublishingGarage}
                   >
                     <Save className="h-4 w-4 sm:mr-2" />
                     <span className="hidden sm:inline">{isSavingDraft ? "Speichern..." : "Entwurf speichern"}</span>

@@ -41,16 +41,24 @@ async function main() {
     "the ?draft= branch is found"
   );
   const beforeHeld = wizard.slice(restore, draftHeld);
-  assert.ok(
-    beforeHeld.includes("const editedListingId = isGarage ? draftListingId(draft.data) : null;"),
-    "only a garage's draft is asked for the listing it was saved for"
-  );
   assert.match(
     beforeHeld,
-    /if \(linked\.listing\) \{\s+await router\.replace\(\s+\{ pathname: router\.pathname, query: editListingQuery\(router\.query, editedListingId, RECHNER_SEED_PARAMS\) \},\s+undefined,\s+\{ shallow: true \}\s+\);\s+(\/\/[^\n]*\s+)*return;\s+\}/,
+    /const editedListingId = isGarage \? draftListingId\(draft\.data\) : null;\s+if \(editedListingId\) \{\s+const linked = await readLinkedListing\(editedListingId\);/,
+    "only a garage's draft is asked for the listing it was saved for, and that listing is read"
+  );
+  // The step on screen is unmounted before the move, also on a later run (a
+  // first load that failed), so it is mounted again with the listing.
+  assert.match(
+    beforeHeld,
+    /if \(linked\.listing\) \{\s+(\/\/[^\n]*\s+)*setIsLoadingFromQuery\(true\);\s+await router\.replace\(\s+\{ pathname: router\.pathname, query: editListingQuery\(router\.query, editedListingId, RECHNER_SEED_PARAMS\) \},\s+undefined,\s+\{ shallow: true \}\s+\);\s+(\/\/[^\n]*\s+)*return;\s+\}/,
     "a garage draft saved while editing opens the listing's edit page and is not restored"
   );
   assert.ok(beforeHeld.includes("if (!linked.gone) throw"), "a listing that could not be checked is not restored as a new one");
+  assert.match(
+    wizard,
+    /if \(!linked\.gone\) throw new Error\([^)]*\);\s+\}\s+setDraftIdSynced\(draft\.id\);/,
+    "a draft whose listing is confirmed gone is restored as a new listing"
+  );
   // A later run that found a draft while the seller works on something new
   // stops before this: that work is never moved to an edit page.
   const keepsNewWork = wizard.indexOf("draft.id !== draftIdRef.current && workInProgress()", draftRead);
@@ -64,7 +72,24 @@ async function main() {
     "a restored garage draft carries no listing id and no status"
   );
 
-  const { draftListingId, editListingQuery, garageOpensListingFromRow } = await import(
+  // A garage's edit page whose listing is gone, with a draft next to it: the
+  // page drops ?edit= and the draft opens alone (the ?draft= branch above then
+  // restores it as a new listing). Only a listing confirmed gone: a failed
+  // check keeps the edit page as it was.
+  const editBody = wizard.slice(editBranch);
+  assert.match(
+    editBody,
+    /^if \(typeof editQuery === "string" && editQuery\.length > 0\) \{\s+const listing = await getListingByIdForOwner\(editQuery, user\);\s+(\/\/[^\n]*\s+)*if \(!listing && opensFromListingRow && typeof draftQuery === "string" && draftQuery\.length > 0\) \{\s+const linked = await readLinkedListing\(editQuery\);\s+if \(linked\.gone\) \{\s+setIsLoadingFromQuery\(true\);\s+await router\.replace\(\{ pathname: router\.pathname, query: withoutEditQuery\(router\.query\) \}, undefined, \{\s+shallow: true,\s+\}\);\s+(\/\/[^\n]*\s+)*return;\s+\}\s+\}/,
+    "a garage's edit page of a deleted listing opens the draft next to it"
+  );
+  // Gone means the owner's row is confirmed missing; a failed read is not gone.
+  assert.match(
+    wizard,
+    /const readLinkedListing = async \(listingId: unknown\): Promise<\{ listing: unknown; gone: boolean \}> => \{\s+if \(typeof listingId !== "string" \|\| listingId\.length === 0\) return \{ listing: null, gone: false \};\s+try \{\s+const listing = await getListingByIdForOwner\(listingId, user\);\s+if \(listing\) return \{ listing, gone: false \};\s+return \{ listing: null, gone: \(await checkOwnedListingExists\(listingId, user\)\) === false \};\s+\} catch \(e\) \{\s+console\.warn\([^)]*\);\s+return \{ listing: null, gone: false \};\s+\}\s+\};/,
+    "only a listing the owner is confirmed not to have counts as gone"
+  );
+
+  const { draftListingId, editListingQuery, garageOpensListingFromRow, withoutEditQuery } = await import(
     "../src/components/buyauto/create-listing/garageDraftRestore"
   );
 
@@ -103,26 +128,77 @@ async function main() {
   editListingQuery(query, "listing-1");
   assert.deepEqual(query, { draft: "draft-1" }, "the router's query is not changed in place");
 
-  // Every URL a garage can arrive with, as the loader combines the two rules.
+  // The draft page an edit page of a deleted listing opens: ?edit= dropped, the rest kept.
+  assert.deepEqual(withoutEditQuery({ edit: "listing-1", draft: "draft-1" }), { draft: "draft-1" });
+  assert.deepEqual(withoutEditQuery({ edit: "listing-1", draft: "draft-1", payment_success: "true" }), {
+    draft: "draft-1",
+    payment_success: "true",
+  });
+  assert.deepEqual(withoutEditQuery({ draft: "draft-1" }), { draft: "draft-1" });
+  const editQuery = { edit: "listing-1", draft: "draft-1" };
+  withoutEditQuery(editQuery);
+  assert.deepEqual(editQuery, { edit: "listing-1", draft: "draft-1" }, "the router's query is not changed in place");
+
+  // Every URL a garage can arrive with, as the loader combines its rules, run
+  // until the page stays put. `owned` lists the garage's listings.
   // "row": the listing row is loaded and its id and status are kept.
-  // "edit page": the page moves to ?edit=<listing> and loads that row.
   // "new listing": the draft is restored without a row id.
-  const garageOpens = (edit: unknown, draftData: unknown): "row" | "edit page" | "new listing" => {
-    if (garageOpensListingFromRow(true, edit)) return "row";
-    return draftListingId(draftData) ? "edit page" : "new listing";
+  // "edit page as before": an edit page without a draft next to it.
+  type Query = Record<string, string | string[] | undefined>;
+  const garageOpens = (
+    start: Query,
+    draftData: unknown,
+    owned: string[]
+  ): { opens: "row" | "new listing" | "edit page as before"; url: Query } => {
+    let url = start;
+    for (let moves = 0; moves <= 2; moves += 1) {
+      const edit = url.edit;
+      const draft = url.draft;
+      const hasDraft = typeof draft === "string" && draft.length > 0;
+      if (garageOpensListingFromRow(true, edit)) {
+        if (owned.includes(edit as string)) return { opens: "row", url };
+        if (!hasDraft) return { opens: "edit page as before", url };
+        url = withoutEditQuery(url);
+        continue;
+      }
+      const linked = draftListingId(draftData);
+      if (linked && owned.includes(linked)) {
+        url = editListingQuery(url, linked);
+        continue;
+      }
+      return { opens: "new listing", url };
+    }
+    throw new Error("the page moved more than twice");
   };
   const savedWhileEditing = { id: "listing-1", status: "published", brand: "Audi", model: "A3" };
   const newListingDraft = { brand: "Audi", model: "A3" };
+  const both = { edit: "listing-1", draft: "draft-1" };
   // «Entwurf speichern» while editing, then a reload of ?edit=listing-1&draft=…
-  assert.equal(garageOpens("listing-1", savedWhileEditing), "row", "a reloaded garage edit keeps its listing");
+  assert.deepEqual(garageOpens(both, savedWhileEditing, ["listing-1"]), { opens: "row", url: both }, "a reloaded garage edit keeps its listing");
   // The same URL with a draft that lost its id, belongs to another listing, or was deleted.
-  assert.equal(garageOpens("listing-1", newListingDraft), "row");
-  assert.equal(garageOpens("listing-1", { ...savedWhileEditing, id: "listing-2" }), "row");
-  assert.equal(garageOpens("listing-1", null), "row");
-  // The same draft opened from «Entwürfe» (?draft= alone).
-  assert.equal(garageOpens(undefined, savedWhileEditing), "edit page", "an edit draft is never restored as a new listing");
+  assert.equal(garageOpens(both, newListingDraft, ["listing-1"]).opens, "row");
+  assert.equal(garageOpens(both, { ...savedWhileEditing, id: "listing-2" }, ["listing-1", "listing-2"]).opens, "row");
+  assert.equal(garageOpens(both, null, ["listing-1"]).opens, "row");
+  // The same draft opened from «Entwürfe» (?draft= alone): its listing's edit page.
+  assert.deepEqual(
+    garageOpens({ draft: "draft-1" }, savedWhileEditing, ["listing-1"]),
+    { opens: "row", url: { edit: "listing-1" } },
+    "an edit draft is never restored as a new listing"
+  );
+  // The listing was deleted since: the reload opens the draft as a new listing, not an empty edit page.
+  assert.deepEqual(
+    garageOpens(both, savedWhileEditing, []),
+    { opens: "new listing", url: { draft: "draft-1" } },
+    "a reloaded edit of a deleted listing opens its draft"
+  );
+  assert.deepEqual(garageOpens({ draft: "draft-1" }, savedWhileEditing, []), {
+    opens: "new listing",
+    url: { draft: "draft-1" },
+  });
+  // An edit page of a deleted listing without a draft: unchanged.
+  assert.equal(garageOpens({ edit: "listing-1" }, null, []).opens, "edit page as before");
   // An ordinary garage draft: a new listing, as before.
-  assert.equal(garageOpens(undefined, newListingDraft), "new listing");
+  assert.equal(garageOpens({ draft: "draft-1" }, newListingDraft, []).opens, "new listing");
 
   console.log("test-wizard-garage-draft: all checks passed");
 }
