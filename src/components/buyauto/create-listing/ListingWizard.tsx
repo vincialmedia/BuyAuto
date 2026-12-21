@@ -47,6 +47,7 @@ import {
   hasUnsavedStepInput,
   resumeStepForRestore,
 } from "./wizardResume";
+import { draftListingId, editListingQuery, garageOpensListingFromRow } from "./garageDraftRestore";
 
 const StepLoading = () => (
   <div className="flex items-center justify-center py-12">
@@ -845,7 +846,14 @@ export default function ListingWizard() {
           return;
         }
 
-        if (typeof draftQuery === "string" && draftQuery.length > 0) {
+        // A garage's ?edit= page always opens from the listing row, also with a
+        // ?draft= next to it («Entwurf speichern» adds one). A garage draft is
+        // restored without the row's id and status (below): read here, it would
+        // turn the edit into a new listing and the next save would insert a
+        // second row for the same car.
+        const opensFromListingRow = garageOpensListingFromRow(isGarage, editQuery);
+
+        if (typeof draftQuery === "string" && draftQuery.length > 0 && !opensFromListingRow) {
           const draft = await getListingDraftById({ user, draftId: draftQuery });
           // A later run reading back the draft this page holds, in a version
           // it saved or restored itself: the page has all of it and may have
@@ -866,12 +874,41 @@ export default function ListingWizard() {
             return;
           }
           if (draft) {
+            // The same from the draft's side: a garage draft that carries a
+            // listing id belongs to that listing (saved while it was edited;
+            // the draft of a new garage listing never stores one). The page
+            // moves to that listing's edit page instead of taking the draft
+            // over as a new listing. A row confirmed gone leaves the draft to
+            // be restored as a new listing below; after a failed check nothing
+            // is restored.
+            const editedListingId = isGarage ? draftListingId(draft.data) : null;
+            if (editedListingId) {
+              const linked = await readLinkedListing(editedListingId);
+              if (linked.listing) {
+                await router.replace(
+                  { pathname: router.pathname, query: editListingQuery(router.query, editedListingId, RECHNER_SEED_PARAMS) },
+                  undefined,
+                  { shallow: true }
+                );
+                // Still loading: the run for the new URL opens the listing.
+                return;
+              }
+              if (!linked.gone) throw new Error("Could not read the listing a garage draft belongs to");
+            }
             setDraftIdSynced(draft.id);
             const draftDataRaw = (draft.data as any) ?? {};
             if (isGarage) {
               const { id: _id, status: _status, ...rest } = draftDataRaw ?? {};
-              setData((prev) => ({ ...prev, ...(rest as any), id: undefined }));
-              const furthest = resumeAt({ ...(rest as Partial<ListingData>), id: undefined }, 0);
+              // Photos added before the sign-in are previews of files in this
+              // browser: rebuilt as for a private seller, and those that
+              // stayed in another browser send the seller to the photo step.
+              const { data: hydrated, pairs, lostPhotos } = await rehydrateGuestImagesInData(
+                rest as Partial<ListingData>,
+                guestImageFilesRef.current
+              );
+              setGuestImageFiles(pairs);
+              setData((prev) => ({ ...prev, ...(hydrated as any), ...WITHOUT_ROW }));
+              const furthest = resumeAt({ ...hydrated, ...WITHOUT_ROW }, lostPhotos);
               if (furthest) setData((prev) => ({ ...prev, furthest_step: furthest }));
             } else {
               const { data: hydrated, pairs, lostPhotos } = await rehydrateGuestImagesInData(
