@@ -9,7 +9,7 @@ interface StepDef {
 }
 
 export default function ProgressBar() {
-  const { currentStep, furthestStep, jumpToStep } = useWizard();
+  const { currentStep, furthestStep, jumpToStep, isPublishingGarage } = useWizard();
   const { profile } = useAuth();
   const isGarage = profile?.role === "garage";
 
@@ -91,7 +91,9 @@ export default function ProgressBar() {
           // the furthest step reached (e.g. after going back from a restored draft).
           const canJumpForward = !isActive && !isDone && step.id <= furthestStep;
           const isCompleted = isDone || canJumpForward;
-          const canJump = isCompleted;
+          // While a garage publish runs the seller stays on Step 5 (jumpToStep
+          // refuses), so the steps don't look clickable either.
+          const canJump = isCompleted && !isPublishingGarage;
 
           return (
             <button

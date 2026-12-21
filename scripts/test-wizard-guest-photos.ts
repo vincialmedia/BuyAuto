@@ -69,6 +69,22 @@ async function main() {
     /onClick=\{handleGaragePublish\}\s+disabled=\{isPublishingGarage\}/.test(step5),
     "the button runs the locked handler and is disabled while it runs"
   );
+  // Its definition and the call in the locked handler: nothing else starts one.
+  assert.equal((step5.match(/\bpublishGarageListing\b/g) ?? []).length, 2, "only the locked handler starts a garage publish");
+  assert.equal(
+    (step5.match(/setIsPublishingGarage\(/g) ?? []).length,
+    (garagePublish.match(/setIsPublishingGarage\(/g) ?? []).length,
+    "only the garage publish sets the busy state"
+  );
+
+  // The private publish is not touched: no garage lock, no photo check.
+  const privateStart = step5.indexOf("const handlePreparePayment = async () => {");
+  const privateEnd = step5.indexOf("const publishGarageListing = async () => {", privateStart);
+  assert.ok(privateStart > 0 && privateEnd > privateStart, "the private publish is found in Step 5");
+  const privatePublish = step5.slice(privateStart, privateEnd);
+  for (const garageOnly of ["garagePublishRunningRef", "isPublishingGarage", "resolvePublishPhotos"]) {
+    assert.ok(!privatePublish.includes(garageOnly), `the private publish does not use ${garageOnly}`);
+  }
 
   // The lock and the busy state are the wizard's, not Step 5's: a Step 5 that
   // unmounts during the upload and is mounted again cannot start a second publish.
@@ -93,9 +109,17 @@ async function main() {
   assert.equal((wizard.match(/garagePublishRunningRef\.current = /g) ?? []).length, 0, "the wizard never sets the lock itself");
 
   // While a garage publish runs, the seller stays on Step 5 and saves no draft.
-  assert.ok(
-    wizard.includes("if (step === currentStep || garagePublishRunningRef.current) return;"),
+  // From Step 5 every jump goes back, so the check comes before any of them.
+  assert.match(
+    wizard,
+    /const jumpToStep = useCallback\(\s+async \(step: number\) => \{\s+if \(step === currentStep \|\| garagePublishRunningRef\.current\) return;/,
     "the progress bar does not leave Step 5 while a garage publish runs"
+  );
+  const progressBar = source("ProgressBar.tsx");
+  assert.match(progressBar, /const \{[^}]*\bisPublishingGarage\b[^}]*\} = useWizard\(\);/, "the progress bar reads the busy state");
+  assert.ok(
+    progressBar.includes("const canJump = isCompleted && !isPublishingGarage;") && progressBar.includes("disabled={!canJump}"),
+    "the progress bar's steps are disabled while a garage publish runs"
   );
   assert.match(
     wizard,
@@ -127,8 +151,8 @@ async function main() {
     "the draft without its row id and status is rebuilt, with the files this tab holds"
   );
   assert.ok(
-    garageRestore.includes("setData((prev) => ({ ...prev, ...(hydrated as any), ...WITHOUT_ROW }));"),
-    "the wizard gets the rebuilt photos and no row id"
+    garageRestore.includes("setData((prev) => ({ ...prev, ...(hydrated as any), ...WITHOUT_ROW, status: undefined }));"),
+    "the wizard gets the rebuilt photos and no row id or status"
   );
 
   const {
@@ -211,8 +235,11 @@ async function main() {
   assert.deepEqual(await publish([A, B], [A, B], [UP_A]), { result: missing, uploads: 1 });
   // one that left a preview in the list,
   assert.deepEqual(await publish([A, B], [A, B], [UP_A, B]), { result: missing, uploads: 1 });
-  // and one that uploaded nothing.
+  // one that uploaded nothing,
   assert.deepEqual(await publish([A, B], [A, B], null), { result: missing, uploads: 1 });
+  // and one that lost or added a stored photo: the whole list is counted.
+  assert.deepEqual(await publish([STORED, A], [A], [UP_A]), { result: missing, uploads: 1 });
+  assert.deepEqual(await publish([A], [A], [UP_A, STORED]), { result: missing, uploads: 1 });
 
   // A listing without any photo is not published. One that is already
   // published only gets its confirmation: that click saves nothing.

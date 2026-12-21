@@ -356,6 +356,9 @@ export default function ListingWizard() {
   // visit: the loader also re-runs on sign-in, when ?draft= is added and when
   // a signed-in tab is focused again, and none of those may move the step.
   const resumeAppliedRef = useRef(false);
+  // Counts the loader's runs. Runs can overlap (a sign-in event while one
+  // awaits); only the newest moves the page to another URL.
+  const loaderRunRef = useRef(0);
   // This page holds a draft: a run restored one, or its autosave created one.
   // Until then, a later run (the first could not look for a draft, e.g. a
   // load error) may still open the draft at its step, as long as the seller
@@ -373,7 +376,8 @@ export default function ListingWizard() {
     stepBusyRef.current = busy;
   }, []);
   // A garage publish is running (Step 5): the seller stays on Step 5 and no
-  // second publish starts until it has ended.
+  // second publish starts in this wizard until it has ended. The lock lives as
+  // long as this wizard: a page left and opened again starts with a new one.
   const garagePublishRunningRef = useRef(false);
   const [isPublishingGarage, setIsPublishingGarage] = useState(false);
   // The step a restore jumped to: that jump reports no listing_step.
@@ -675,6 +679,7 @@ export default function ListingWizard() {
     if (!router.isReady) return;
 
     const run = async () => {
+      const runId = ++loaderRunRef.current;
       // A run after the first (sign-in, ?draft= added, tab focus): the steps
       // are already on screen.
       const laterRun = resumeAppliedRef.current;
@@ -902,6 +907,9 @@ export default function ListingWizard() {
             if (editedListingId) {
               const linked = await readLinkedListing(editedListingId);
               if (linked.listing) {
+                // A newer run decides where the page goes: this replace could
+                // target the URL already shown, and no run would end the loading.
+                if (runId !== loaderRunRef.current) return;
                 // Also on a later run (the first load failed): the open step
                 // unmounts and is mounted again with the listing.
                 setIsLoadingFromQuery(true);
@@ -927,7 +935,8 @@ export default function ListingWizard() {
                 guestImageFilesRef.current
               );
               setGuestImageFiles(pairs);
-              setData((prev) => ({ ...prev, ...(hydrated as any), ...WITHOUT_ROW }));
+              // No row state from the data this page held before either.
+              setData((prev) => ({ ...prev, ...(hydrated as any), ...WITHOUT_ROW, status: undefined }));
               const furthest = resumeAt({ ...hydrated, ...WITHOUT_ROW }, lostPhotos);
               if (furthest) setData((prev) => ({ ...prev, furthest_step: furthest }));
             } else {
@@ -949,7 +958,7 @@ export default function ListingWizard() {
         }
 
         if (typeof editQuery === "string" && editQuery.length > 0) {
-          const listing = await getListingByIdForOwner(editQuery, user);
+          let listing = await getListingByIdForOwner(editQuery, user);
           // A garage's edit page whose listing is gone, with the draft saved on
           // it next to it: the draft opens on its own, where the check above
           // finds the listing gone and restores the draft as a new listing.
@@ -959,6 +968,8 @@ export default function ListingWizard() {
           if (!laterRun && !listing && opensFromListingRow && typeof draftQuery === "string" && draftQuery.length > 0) {
             const linked = await readLinkedListing(editQuery);
             if (linked.gone) {
+              // As in rule 2 above: only the newest run moves the page.
+              if (runId !== loaderRunRef.current) return;
               setIsLoadingFromQuery(true);
               await router.replace({ pathname: router.pathname, query: withoutEditQuery(router.query) }, undefined, {
                 shallow: true,
@@ -966,6 +977,8 @@ export default function ListingWizard() {
               // Still loading: the run for the new URL restores the draft.
               return;
             }
+            // The first read failed and this one found the row: it opens.
+            listing = linked.listing as typeof listing;
           }
           // A later run (a tab return) that reads back the listing this page
           // edits, unchanged since the page last matched it, brings nothing:
