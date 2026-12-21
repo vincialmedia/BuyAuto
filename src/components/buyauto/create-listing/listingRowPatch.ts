@@ -58,16 +58,24 @@ export const toWizardPatchFromListing = (listing: any, prev: ListingData): Parti
     title_suffix: (listing as any)?.title_suffix ?? (prev as any)?.title_suffix ?? null,
 
     price_plan: (listing?.price_plan ?? prev.price_plan) as any,
-    // listings.price_plan is only ever written by Step 3's submit (it has no
-    // DB default), so a non-null value is a genuine user choice — mark it as
-    // such so Step 3 doesn't replace it with the Verlängert default.
+    // listings.price_plan has no DB default. A private listing gets it on
+    // purpose: from the Step 2 and Step 3 saves, the checkout and the payment,
+    // or from an admin. (A garage publish stores the wizard's default, but
+    // garages never see Step 3.) So a non-null value counts as chosen: marked
+    // as such, Step 3 doesn't replace it with the Verlängert default.
     ...(listing?.price_plan ? { plan_choice_v2: true } : {}),
     // Edit-mode anchors: the server row's plan and payment state, kept
     // separately from price_plan (which the user may change in Step 3). Step 5
     // compares against original_price_plan to decide between «Änderungen
     // speichern» (no expiry change) and the paid plan-change flow.
     original_price_plan: (listing?.price_plan ?? (prev as any)?.original_price_plan ?? null) as any,
-    payment_status: (listing?.payment_status ?? (prev as any)?.payment_status ?? null) as any,
+    // The row's payment as it is, NULL included: a listing set back to draft
+    // after a refund starts its next payment from NULL, and a page or draft
+    // from before must not keep its 'paid'. Only a row read without the column
+    // leaves the wizard's.
+    payment_status: (listing && typeof listing === "object" && "payment_status" in listing
+      ? (listing.payment_status ?? null)
+      : ((prev as any)?.payment_status ?? null)) as any,
     // A Rechner listing reopened via «Bearbeiten» before payment keeps its
     // free path: the row stores no donation choice, so Step 3 would otherwise
     // preselect CHF 1 again. A choice already in the wizard (draft) wins.
@@ -97,6 +105,47 @@ export const toWizardPatchFromListing = (listing: any, prev: ListingData): Parti
     drivetrain: listing?.drivetrain ?? (prev as any)?.drivetrain,
     first_registration: listing?.first_registration ?? (prev as any)?.first_registration,
   };
+};
+
+/**
+ * A paid listing changes its plan only through the payment: Step 5 sends the
+ * plan change to /api/billing/prepare, and the payment's fulfillment writes the
+ * new plan. A step save before that leaves the row's plan alone; otherwise
+ * prepare finds the listing on the new plan already and refuses the change.
+ * Free plans count too: their publish marks the listing paid.
+ */
+export const planChangesThroughPayment = (data: unknown): boolean =>
+  (data as { payment_status?: unknown } | null | undefined)?.payment_status === "paid";
+
+/**
+ * The row's own state that Step 5 decides on and that changes without any
+ * seller field: the status (archived or set back to draft in the dashboard,
+ * published on another device) and the payment. «Bearbeiten» reads it again on
+ * every load, also when it keeps the seller's unsaved work because the seller
+ * fields are as the page last matched them. Taken as toWizardPatchFromListing
+ * takes it. A paid row also brings the plan it was paid on, which Step 5
+ * compares a plan picked on Step 3 with: when the payment happened since the
+ * page loaded (another tab or device), the page still holds the plan from
+ * before it.
+ */
+export type RowOwnState = { status?: unknown; payment_status?: unknown; original_price_plan?: unknown };
+
+export const rowOwnState = (listing: unknown, prev: ListingData): RowOwnState => {
+  const patch = toWizardPatchFromListing(listing, prev) as RowOwnState;
+  return {
+    status: patch.status,
+    payment_status: patch.payment_status,
+    original_price_plan:
+      patch.payment_status === "paid" ? patch.original_price_plan : (prev as RowOwnState).original_price_plan,
+  };
+};
+
+/** `prev` with the row's own state, or `prev` itself when it already holds it (no re-render). */
+export const withRowOwnState = <T extends ListingData>(prev: T, listing: unknown): T => {
+  const own = rowOwnState(listing, prev);
+  const page = prev as T & RowOwnState;
+  const same = (Object.keys(own) as (keyof RowOwnState)[]).every((key) => page[key] === own[key]);
+  return same ? prev : { ...prev, ...own };
 };
 
 /**

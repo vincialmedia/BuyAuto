@@ -19,10 +19,13 @@ import {
   changesSellerFields,
   listingRowFields,
   listingRowVersion,
+  planChangesThroughPayment,
   restoredFromDraftAndRow,
   rowAlignment,
   rowAlignmentAfterSave,
+  rowOwnState,
   toWizardPatchFromListing,
+  withRowOwnState,
 } from "../src/components/buyauto/create-listing/listingRowPatch";
 import { isKnownDraftVersion, rememberDraftVersion } from "../src/services/listingDraftVersions";
 import type { ListingData } from "../src/lib/buyauto/types";
@@ -327,6 +330,19 @@ assert.deepEqual([current.id, current.status, current.original_price_plan, curre
 // Lifecycle updates (archive sweep, payment state) don't change the version.
 assert.deepEqual(restoreWith(work, { ...row, status: "archived", updated_at: "2026-04-01T00:00:00.000Z" }).images, work.images);
 assert.equal(restoreWith(work, { ...row, payment_status: "paid" }).payment_status, "paid");
+// The row's payment as it is, NULL included: a draft saved while the listing
+// was paid doesn't keep 'paid' once the listing was refunded and set back to draft.
+const savedWhilePaid = { ...work, status: "published", payment_status: "paid" } as Draft;
+assert.deepEqual(
+  [restoreWith(savedWhilePaid).status, restoreWith(savedWhilePaid).payment_status],
+  ["draft", null]
+);
+// Only a row read without the column leaves the wizard's.
+const withoutKeys = (record: Record<string, unknown>, ...keys: string[]) =>
+  Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
+const rowWithoutPayment = withoutKeys(row, "payment_status");
+assert.equal(toWizardPatchFromListing(rowWithoutPayment, { ...createEmptyListingData(), payment_status: "paid" } as ListingData).payment_status, "paid");
+assert.equal(toWizardPatchFromListing(row, { ...createEmptyListingData(), payment_status: "paid" } as ListingData).payment_status, null);
 // Anyone changed the row since (another device's «Weiter», «Bearbeiten», an admin): the row wins, as before.
 const edited = { ...row, description: "Telefonnummer entfernt", mileage_km: 47500 };
 const stale = restoreWith(work, edited);
@@ -421,6 +437,9 @@ const knownOctober = rowAlignment({ ...row, contract_end_date: "2028-10-01" }) a
 const novemberRedate = { ...ownRedate, contract_end_date: "2028-11-01" };
 assert.deepEqual(rowAlignmentAfterSave({ known: knownOctober, saved: novemberRedate, payload: monthsPayload, now: new Date("2026-11-30T23:00:01Z") }), rowAlignment(novemberRedate));
 assert.deepEqual(rowAlignmentAfterSave({ known: knownOctober, saved: novemberRedate, payload: monthsPayload, now: new Date("2026-12-01T01:00:00Z") }), knownOctober);
+// Back by an hour, not more: 00:59 in Zurich still reaches November, 01:00:01 doesn't.
+assert.deepEqual(rowAlignmentAfterSave({ known: knownOctober, saved: novemberRedate, payload: monthsPayload, now: new Date("2026-11-30T23:59:00Z") }), rowAlignment(novemberRedate));
+assert.deepEqual(rowAlignmentAfterSave({ known: knownOctober, saved: novemberRedate, payload: monthsPayload, now: new Date("2026-12-01T00:00:01Z") }), knownOctober);
 // More than 1200 months date the contract 1200 months on, as the trigger does.
 const knownLong = rowAlignment({ ...row, remaining_months: 1500, contract_end_date: "2126-11-01" }) as Draft;
 const longRedate = { ...ownRedate, remaining_months: 1500, contract_end_date: "2126-12-01" };
@@ -478,6 +497,80 @@ rememberDraftVersion({ id: "draft-4", updated_at: "v59" });
 assert.deepEqual(
   ["v9", "v10", "v59"].map((v) => isKnownDraftVersion({ id: "draft-4", updated_at: v })),
   [false, true, true]
+);
+
+// A paid listing's plan changes only through the payment (a free plan's
+// publish marks the listing paid too); every other state saves it with the steps.
+assert.equal(planChangesThroughPayment({ payment_status: "paid" }), true);
+for (const paymentStatus of [null, undefined, "requires_payment", "pending", "refunded", "failed"]) {
+  assert.equal(planChangesThroughPayment({ payment_status: paymentStatus }), false, String(paymentStatus));
+}
+assert.equal(planChangesThroughPayment(null), false);
+assert.equal(planChangesThroughPayment(undefined), false);
+
+// «Bearbeiten», a tab return that keeps the unsaved work: the row's status
+// and payment still come in, and nothing else.
+const editPage = {
+  ...createEmptyListingData(),
+  ...toWizardPatchFromListing({ ...row, status: "published", payment_status: "paid", price_plan: "standard" }, createEmptyListingData()),
+  ...rowAlignment({ ...row, status: "published", payment_status: "paid", price_plan: "standard" }),
+  price_plan: "extended",
+  km: 61000,
+} as ListingData;
+assert.deepEqual(rowOwnState({ ...row, status: "draft", payment_status: "paid", price_plan: "standard" }, editPage), {
+  status: "draft",
+  payment_status: "paid",
+  original_price_plan: "standard",
+});
+assert.deepEqual(rowOwnState({ ...row, status: "archived", payment_status: "refunded" }, editPage), {
+  status: "archived",
+  payment_status: "refunded",
+  original_price_plan: "standard",
+});
+// Refunded and set back to draft: the payment starts again from NULL, the page's 'paid' doesn't stay.
+assert.deepEqual(rowOwnState({ ...row, status: "draft", payment_status: null }, editPage), {
+  status: "draft",
+  payment_status: null,
+  original_price_plan: "standard",
+});
+// A row read without them leaves the page's.
+assert.deepEqual(rowOwnState({ ...withoutKeys(row, "status", "payment_status"), price_plan: "standard" }, editPage), {
+  status: "published",
+  payment_status: "paid",
+  original_price_plan: "standard",
+});
+// Paid since the page loaded (another tab or device): Step 5 compares with the
+// plan the row was paid on, not the one the page loaded with.
+const unpaidPage = {
+  ...createEmptyListingData(),
+  ...toWizardPatchFromListing({ ...row, price_plan: "standard" }, createEmptyListingData()),
+  price_plan: "extended",
+} as ListingData;
+assert.equal((unpaidPage as Draft).original_price_plan, "standard");
+assert.deepEqual(rowOwnState({ ...row, status: "pending", payment_status: "paid", price_plan: "extended" }, unpaidPage), {
+  status: "pending",
+  payment_status: "paid",
+  original_price_plan: "extended",
+});
+// Still unpaid: the page's anchor stays (Step 5 doesn't compare plans then).
+assert.deepEqual(rowOwnState({ ...row, payment_status: "requires_payment", price_plan: "extended" }, unpaidPage), {
+  status: "draft",
+  payment_status: "requires_payment",
+  original_price_plan: "standard",
+});
+// Merged into the page: a new object only when something changed (no re-render on every tab return).
+const paidAgain = withRowOwnState(editPage, { ...row, status: "published", payment_status: "paid", price_plan: "standard" });
+assert.equal(paidAgain, editPage);
+const setBack = withRowOwnState(editPage, { ...row, status: "draft", payment_status: null, price_plan: "standard" });
+assert.notEqual(setBack, editPage);
+assert.deepEqual(
+  [setBack.status, setBack.payment_status, setBack.original_price_plan, setBack.price_plan, setBack.km],
+  ["draft", null, "standard", "extended", 61000]
+);
+// The status and payment aren't seller fields: such a row is still the version the page knows.
+assert.equal(
+  listingRowVersion({ ...row, status: "draft", payment_status: "paid", price_plan: "standard" }),
+  (editPage as Draft).listing_row_version
 );
 
 console.log("test-wizard-resume: all checks passed");

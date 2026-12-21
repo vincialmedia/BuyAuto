@@ -27,7 +27,7 @@ import {
   type LeaseTakeoverFinancingForm,
 } from "./leaseTakeoverFinancingTypes";
 import { LeaseTakeoverFinancingDetailsForm } from "./LeaseTakeoverFinancingDetailsForm";
-import { rowAlignmentAfterSave } from "../listingRowPatch";
+import { planChangesThroughPayment, rowAlignmentAfterSave } from "../listingRowPatch";
 
 function getErrorDetailsForToast(error: unknown): string | null {
   if (!error) return null;
@@ -393,8 +393,8 @@ export function LeaseTakeoverFinancingDetails() {
         canton_code: data.canton_code,
         title: data.title,
         // Only persist a plan the user actually chose — see the identical
-        // comment in DirectPurchaseFinancingDetails.
-        price_plan: (data as any).plan_choice_v2 ? data.price_plan : undefined,
+        // comment in DirectPurchaseFinancingDetails. Never for a paid listing.
+        price_plan: (data as any).plan_choice_v2 && !planChangesThroughPayment(data) ? data.price_plan : undefined,
         // premium is a paid entitlement and is never written from the client —
         // see ListingUpdatePayload in createListingService.
         images: data.images,

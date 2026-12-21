@@ -141,6 +141,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         // listing visible again.
         return res.status(409).json({ error: "Für dieses Inserat ist kein Planwechsel mehr möglich." });
       }
+      if (listing.status === "draft") {
+        // A paid listing set back to draft (archived or declined first) is
+        // neither online nor in review, and the fulfillment leaves its status
+        // as it is: the money would buy nothing visible either.
+        return res.status(409).json({ error: "Für einen Entwurf ist kein Planwechsel möglich." });
+      }
     } else if (listing.payment_status === "paid" || listing.payment_status === "refunded") {
       // Guard: the initial-publish payment flow must never re-charge or wipe the
       // payment record of a listing that is already paid/refunded. Without this,

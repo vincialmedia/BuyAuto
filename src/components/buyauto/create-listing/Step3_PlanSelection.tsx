@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 import { useWizard } from "./ListingWizard";
-import { rowAlignmentAfterSave } from "./listingRowPatch";
+import { planChangesThroughPayment, rowAlignmentAfterSave } from "./listingRowPatch";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -114,10 +114,12 @@ export default function Step3_PlanSelection() {
   const planFeatures = privatePlanMarketingFeatures;
 
   const handlePlanSelection = async () => {
-    if (!user || !(data as any).id) {
+    if (!user || !(data as any).id || planChangesThroughPayment(data)) {
       // Deferred login (guest) OR a signed-in user without a listing row yet —
-      // e.g. a guest who signed in at Step 5 and navigated back here. Keep the
-      // plan choice in wizard state; Step 5 creates/updates the row.
+      // e.g. a guest who signed in at Step 5 and navigated back here — OR a
+      // paid listing in «Bearbeiten», whose plan only the payment may change
+      // (planChangesThroughPayment). Keep the plan choice in wizard state;
+      // Step 5 takes it from there.
       updateData({
         price_plan: selectedPlan,
         plan_choice_v2: true,
@@ -128,16 +130,6 @@ export default function Step3_PlanSelection() {
         price_paid_chf: total,
       } as any);
       nextStep();
-      return;
-    }
-
-    if (!(data as any).id) {
-      toast({
-        title: "Fehler",
-        description:
-          "Listing-ID nicht gefunden. Bitte gehe zurück zum ersten Schritt und versuche es erneut.",
-        variant: "destructive",
-      });
       return;
     }
 
