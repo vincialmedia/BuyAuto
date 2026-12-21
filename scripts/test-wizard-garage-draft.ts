@@ -74,8 +74,9 @@ async function main() {
     /if \(!linked\.gone\) throw new Error\([^)]*\);\s+\}\s+setDraftIdSynced\(draft\.id\);/,
     "a draft whose listing is confirmed gone is restored as a new listing"
   );
-  // A later run that found a draft while the seller works on something new
-  // stops before this: that work is never moved to an edit page.
+  // A later run that finds a draft while the seller already works on
+  // something new stops before this and moves nothing. The check comes
+  // before the reads: input typed while they run is not seen.
   const keepsNewWork = wizard.indexOf("draft.id !== draftIdRef.current && workInProgress()", draftRead);
   assert.ok(keepsNewWork > draftRead && keepsNewWork < restore, "work in progress is decided before the draft is looked at");
 
@@ -204,7 +205,7 @@ async function main() {
   // page loads, and later runs of a page that holds neither the listing nor
   // new work; a later run that holds its draft stops before these rules. It
   // leaves out the Rechner link's params, which the loader also drops. The
-  // loader's own code is pinned by the checks above.
+  // checks above pin parts of the loader as text; no test here runs it.
   // `rows`: what reading each listing of the garage gives; an id not listed
   // is confirmed gone. "check fails": not found, and the check failed too.
   // "row": the listing row is loaded and its id and status are kept.

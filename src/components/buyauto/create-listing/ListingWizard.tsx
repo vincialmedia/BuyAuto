@@ -357,8 +357,9 @@ export default function ListingWizard() {
   // a signed-in tab is focused again, and none of those may move the step.
   const resumeAppliedRef = useRef(false);
   // The URL and account the page shows now. Loader runs can overlap (a
-  // sign-in event while one awaits); a run moves the page to another URL only
-  // while the page still shows the URL and account the run started with.
+  // sign-in event while one awaits); rule 2 and rule 3 (the garage moves to
+  // and from ?edit=) move the page only while it still shows the URL and
+  // account their run started with. The loader's other URL changes don't ask.
   const shownQueryRef = useRef(router.query);
   shownQueryRef.current = router.query;
   const shownUserIdRef = useRef(user?.id ?? null);
