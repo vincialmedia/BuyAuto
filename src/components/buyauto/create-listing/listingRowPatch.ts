@@ -87,6 +87,11 @@ export const toWizardPatchFromListing = (listing: any, prev: ListingData): Parti
     cover_image_index: toNumberOrNull(listing?.cover_image_index) ?? prev.cover_image_index,
 
     status: listing?.status ?? (prev as any)?.status,
+    // The row's own seller type, the Baujahr rule of an edit follows it
+    // (wizardSellerType). No payload built from the wizard data sends it (only
+    // Step 5's garage publish sets 'garage'). Without one the account decides,
+    // as the database derives it on the next save.
+    seller_type: listing?.seller_type ?? null,
 
     vin: listing?.vin ?? (prev as any)?.vin,
     tg_nr: (listing as any)?.tg_nr ?? (prev as any)?.tg_nr,

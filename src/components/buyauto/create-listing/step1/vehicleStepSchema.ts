@@ -1,17 +1,18 @@
 import { z } from "zod";
 
-import { zBody, zFuel, zGearbox, zYear, isCantonCode, TITLE_SUFFIX_MAX } from "@/lib/buyauto/listingContract";
+import { zBody, zFuel, zGearbox, zYearFor, isCantonCode, TITLE_SUFFIX_MAX } from "@/lib/buyauto/listingContract";
 import type { ListingData } from "@/lib/buyauto/types";
 import type { VehicleStepFormValues } from "./VehicleBasicsSection";
 
 /**
  * Step 1 (Fahrzeug): the form's schema and its values from the wizard data.
- * Moved here unchanged from Step1Form.tsx so that the wizard's resume check
+ * Moved here from Step1Form.tsx so that the wizard's resume check
  * (wizardResume.ts) applies exactly the rules the form applies. Free of React
  * and Supabase, so tests can import it.
  */
 
-export const vehicleStepSchema = z.object({
+// Step 1's fields. Only the Baujahr floor depends on the seller (vehicleStepSchemaFor).
+const vehicleStepShape = {
   vin: z
     .string()
     .trim()
@@ -22,7 +23,7 @@ export const vehicleStepSchema = z.object({
   model_id: z.string().min(1, "Modell ist erforderlich"),
   variant_id: z.string().optional(),
 
-  year: zYear,
+  year: zYearFor("private"),
   km: z.number().int().min(0, "Kilometerstand ist erforderlich"),
 
   fuel: zFuel,
@@ -54,7 +55,23 @@ export const vehicleStepSchema = z.object({
   // Freitext hinter dem generierten Titel ("... | Frisch ab MFK"). Die 50er-
   // Grenze gilt zusätzlich serverseitig (DB-CHECK listings_title_suffix_len).
   title_suffix: z.string().max(TITLE_SUFFIX_MAX, `Maximal ${TITLE_SUFFIX_MAX} Zeichen`).optional(),
-});
+};
+
+const vehicleStepSchemas = {
+  private: z.object(vehicleStepShape),
+  // Same fields in the same order (the spread keeps year in place, so the
+  // missing-fields toast lists it where it always did); only the floor differs.
+  garage: z.object({ ...vehicleStepShape, year: zYearFor("garage") }),
+};
+
+/**
+ * Step 1's schema for a seller type (wizardSellerType): a garage may enter a
+ * Baujahr from YEAR_MIN_GARAGE, everyone else from YEAR_MIN, with the same
+ * messages. Anything but "garage" gets the private rule, as in listings_year_check.
+ */
+export function vehicleStepSchemaFor(sellerType: string | null | undefined) {
+  return sellerType === "garage" ? vehicleStepSchemas.garage : vehicleStepSchemas.private;
+}
 
 /** The form's starting values for the wizard data (its defaultValues). */
 export function vehicleStepDefaults(data: Partial<ListingData>): VehicleStepFormValues {
