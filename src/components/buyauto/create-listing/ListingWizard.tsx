@@ -356,9 +356,13 @@ export default function ListingWizard() {
   // visit: the loader also re-runs on sign-in, when ?draft= is added and when
   // a signed-in tab is focused again, and none of those may move the step.
   const resumeAppliedRef = useRef(false);
-  // Counts the loader's runs. Runs can overlap (a sign-in event while one
-  // awaits); only the newest moves the page to another URL.
-  const loaderRunRef = useRef(0);
+  // The URL and account the page shows now. Loader runs can overlap (a
+  // sign-in event while one awaits); a run moves the page to another URL only
+  // while the page still shows the URL and account the run started with.
+  const shownQueryRef = useRef(router.query);
+  shownQueryRef.current = router.query;
+  const shownUserIdRef = useRef(user?.id ?? null);
+  shownUserIdRef.current = user?.id ?? null;
   // This page holds a draft: a run restored one, or its autosave created one.
   // Until then, a later run (the first could not look for a draft, e.g. a
   // load error) may still open the draft at its step, as long as the seller
@@ -679,13 +683,20 @@ export default function ListingWizard() {
     if (!router.isReady) return;
 
     const run = async () => {
-      const runId = ++loaderRunRef.current;
       // A run after the first (sign-in, ?draft= added, tab focus): the steps
       // are already on screen.
       const laterRun = resumeAppliedRef.current;
       try {
         const draftQuery = router.query.draft;
         const editQuery = router.query.edit;
+        // Another run (or the seller) moved the page on since this run started,
+        // or another account signed in: this run must not move the page. Its
+        // replace could target the URL already shown, and no run would end
+        // the loading.
+        const pageMovedOn = () =>
+          shownQueryRef.current.draft !== draftQuery ||
+          shownQueryRef.current.edit !== editQuery ||
+          shownUserIdRef.current !== (user?.id ?? null);
 
         // A Rechner link only seeds a fresh wizard: never an edit, an explicit
         // draft, a garage, or unsaved local work (handled below).
@@ -907,9 +918,7 @@ export default function ListingWizard() {
             if (editedListingId) {
               const linked = await readLinkedListing(editedListingId);
               if (linked.listing) {
-                // A newer run decides where the page goes: this replace could
-                // target the URL already shown, and no run would end the loading.
-                if (runId !== loaderRunRef.current) return;
+                if (pageMovedOn()) return;
                 // Also on a later run (the first load failed): the open step
                 // unmounts and is mounted again with the listing.
                 setIsLoadingFromQuery(true);
@@ -935,7 +944,7 @@ export default function ListingWizard() {
                 guestImageFilesRef.current
               );
               setGuestImageFiles(pairs);
-              // No row state from the data this page held before either.
+              // Nor the id, status and row fields of a listing this page held before.
               setData((prev) => ({ ...prev, ...(hydrated as any), ...WITHOUT_ROW, status: undefined }));
               const furthest = resumeAt({ ...hydrated, ...WITHOUT_ROW }, lostPhotos);
               if (furthest) setData((prev) => ({ ...prev, furthest_step: furthest }));
@@ -962,14 +971,16 @@ export default function ListingWizard() {
           // A garage's edit page whose listing is gone, with the draft saved on
           // it next to it: the draft opens on its own, where the check above
           // finds the listing gone and restores the draft as a new listing.
-          // Only when the page opens: on a later run (a tab return) the page
-          // holds the listing's id and status and saved that draft itself, so
-          // the run for the new URL would restore nothing; it stays as before.
-          if (!laterRun && !listing && opensFromListingRow && typeof draftQuery === "string" && draftQuery.length > 0) {
+          // When the page opens, and on a later run (a tab return) only while
+          // the page holds neither that listing nor new work of the seller. A
+          // page that edited the listing keeps its id and status, and the run
+          // for the new URL would not restore the draft it saved itself: it
+          // stays as before.
+          const opensDraftInstead = !laterRun || (dataRef.current.id !== editQuery && !workInProgress());
+          if (opensDraftInstead && !listing && opensFromListingRow && typeof draftQuery === "string" && draftQuery.length > 0) {
             const linked = await readLinkedListing(editQuery);
             if (linked.gone) {
-              // As in rule 2 above: only the newest run moves the page.
-              if (runId !== loaderRunRef.current) return;
+              if (pageMovedOn()) return;
               setIsLoadingFromQuery(true);
               await router.replace({ pathname: router.pathname, query: withoutEditQuery(router.query) }, undefined, {
                 shallow: true,

@@ -14,7 +14,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 const CREATE_LISTING = path.join(__dirname, "..", "src", "components", "buyauto", "create-listing");
-const source = (file: string) => fs.readFileSync(path.join(CREATE_LISTING, file), "utf8");
+// The source without its comment lines, so a line kept only in a comment does not count.
+const source = (file: string) => fs.readFileSync(path.join(CREATE_LISTING, file), "utf8").replace(/^[ \t]*\/\/.*$/gm, "");
 
 async function main() {
   // Step 5's garage publish: from its first line to the next handler.
@@ -116,7 +117,7 @@ async function main() {
     "the progress bar does not leave Step 5 while a garage publish runs"
   );
   const progressBar = source("ProgressBar.tsx");
-  assert.match(progressBar, /const \{[^}]*\bisPublishingGarage\b[^}]*\} = useWizard\(\);/, "the progress bar reads the busy state");
+  assert.match(progressBar, /const \{(?:[^}]*,)?\s*isPublishingGarage \} = useWizard\(\);/, "the progress bar reads the busy state under its own name");
   assert.ok(
     progressBar.includes("const canJump = isCompleted && !isPublishingGarage;") && progressBar.includes("disabled={!canJump}"),
     "the progress bar's steps are disabled while a garage publish runs"
@@ -238,8 +239,16 @@ async function main() {
   // one that uploaded nothing,
   assert.deepEqual(await publish([A, B], [A, B], null), { result: missing, uploads: 1 });
   // and one that lost or added a stored photo: the whole list is counted.
-  assert.deepEqual(await publish([STORED, A], [A], [UP_A]), { result: missing, uploads: 1 });
-  assert.deepEqual(await publish([A], [A], [UP_A, STORED]), { result: missing, uploads: 1 });
+  assert.deepEqual(
+    await publish([STORED, A], [A], [UP_A]),
+    { result: missing, uploads: 1 },
+    "an upload that lost a stored photo is refused as missing"
+  );
+  assert.deepEqual(
+    await publish([A], [A], [UP_A, STORED]),
+    { result: missing, uploads: 1 },
+    "an upload that added a stored photo is refused as missing"
+  );
 
   // A listing without any photo is not published. One that is already
   // published only gets its confirmation: that click saves nothing.

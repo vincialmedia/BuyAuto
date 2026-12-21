@@ -16,7 +16,7 @@ export const isGuestPreviewUrl = (url: unknown): url is string => typeof url ===
 export const GUEST_PHOTOS_UPLOAD_FAILED_MESSAGE =
   "Deine Fotos konnten nicht hochgeladen werden. Dein Inserat wurde noch nicht veröffentlicht. Bitte versuche es erneut.";
 
-/** A photo is missing: the list is empty, or the upload returned fewer photos than it shows. Only Step 4 can fix that. */
+/** A photo is missing: the list is empty, or the upload returned a different number of photos than it shows. Only Step 4 can fix that. */
 export const GUEST_PHOTOS_MISSING_MESSAGE =
   "Für dein Inserat fehlen Fotos. Gehe zurück zum Schritt «Fotos» und lade sie nochmals hoch. Dein Inserat wurde noch nicht veröffentlicht.";
 
@@ -47,7 +47,7 @@ const refused = (reason: RefusalReason): PublishPhotos => ({ ok: false, reason, 
  * - a preview whose file this tab does not hold (it cannot be uploaded; the
  *   upload is not started),
  * - an upload that fails,
- * - an upload that returns fewer photos than the wizard shows,
+ * - an upload that returns a different number of photos than the wizard shows,
  * - no photo at all.
  */
 export async function resolvePublishPhotos(params: {
