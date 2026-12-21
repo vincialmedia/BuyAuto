@@ -75,12 +75,20 @@ async function main() {
   // A garage's edit page whose listing is gone, with a draft next to it: the
   // page drops ?edit= and the draft opens alone (the ?draft= branch above then
   // restores it as a new listing). Only a listing confirmed gone: a failed
-  // check keeps the edit page as it was.
+  // check keeps the edit page as it was. Only when the page opens: a later run
+  // (a tab return) holds the row's id and status and its own draft, which the
+  // ?draft= branch above would not restore (it returns for the page's own
+  // draft), so the page would leave edit mode with a deleted row's status.
   const editBody = wizard.slice(editBranch);
   assert.match(
     editBody,
-    /^if \(typeof editQuery === "string" && editQuery\.length > 0\) \{\s+const listing = await getListingByIdForOwner\(editQuery, user\);\s+(\/\/[^\n]*\s+)*if \(!listing && opensFromListingRow && typeof draftQuery === "string" && draftQuery\.length > 0\) \{\s+const linked = await readLinkedListing\(editQuery\);\s+if \(linked\.gone\) \{\s+setIsLoadingFromQuery\(true\);\s+await router\.replace\(\{ pathname: router\.pathname, query: withoutEditQuery\(router\.query\) \}, undefined, \{\s+shallow: true,\s+\}\);\s+(\/\/[^\n]*\s+)*return;\s+\}\s+\}/,
-    "a garage's edit page of a deleted listing opens the draft next to it"
+    /^if \(typeof editQuery === "string" && editQuery\.length > 0\) \{\s+const listing = await getListingByIdForOwner\(editQuery, user\);\s+(\/\/[^\n]*\s+)*if \(!laterRun && !listing && opensFromListingRow && typeof draftQuery === "string" && draftQuery\.length > 0\) \{\s+const linked = await readLinkedListing\(editQuery\);\s+if \(linked\.gone\) \{\s+setIsLoadingFromQuery\(true\);\s+await router\.replace\(\{ pathname: router\.pathname, query: withoutEditQuery\(router\.query\) \}, undefined, \{\s+shallow: true,\s+\}\);\s+(\/\/[^\n]*\s+)*return;\s+\}\s+\}/,
+    "a garage's edit page of a deleted listing opens the draft next to it, on the first load only"
+  );
+  // laterRun is the value read at the start of the run, before any await.
+  assert.ok(
+    /const run = async \(\) => \{\s+(\/\/[^\n]*\s+)*const laterRun = resumeAppliedRef\.current;/.test(wizard),
+    "laterRun is read when the run starts"
   );
   // Gone means the owner's row is confirmed missing; a failed read is not gone.
   assert.match(

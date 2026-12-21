@@ -953,7 +953,10 @@ export default function ListingWizard() {
           // A garage's edit page whose listing is gone, with the draft saved on
           // it next to it: the draft opens on its own, where the check above
           // finds the listing gone and restores the draft as a new listing.
-          if (!listing && opensFromListingRow && typeof draftQuery === "string" && draftQuery.length > 0) {
+          // Only when the page opens: on a later run (a tab return) the page
+          // holds the listing's id and status and saved that draft itself, so
+          // the run for the new URL would restore nothing; it stays as before.
+          if (!laterRun && !listing && opensFromListingRow && typeof draftQuery === "string" && draftQuery.length > 0) {
             const linked = await readLinkedListing(editQuery);
             if (linked.gone) {
               setIsLoadingFromQuery(true);
